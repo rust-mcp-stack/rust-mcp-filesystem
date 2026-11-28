@@ -1,7 +1,7 @@
 # Capabilities
 
 <!-- mcp-discovery-render -->
-## rust-mcp-filesystem 0.4.5
+## rust-mcp-filesystem 0.5.0
 
 A fast and efficient tools for managing filesystem operations.
 
