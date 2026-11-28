@@ -6,6 +6,7 @@ use cap_std::fs::Dir;
 use glob_match::glob_match;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use zip::CompressionMethod;
 use zip::write::ZipWriter;
 
@@ -68,9 +69,9 @@ impl FileSystemService {
             }
         }
 
-        let dir = resolved_input.dir.try_clone()?;
+        let dir = Arc::clone(&resolved_input.dir);
         let input_rel = resolved_input.rel.clone();
-        let target_dir = resolved_target.dir.try_clone()?;
+        let target_dir = Arc::clone(&resolved_target.dir);
         let target_rel = resolved_target.rel.clone();
 
         let zip_file_size = tokio::task::spawn_blocking(move || {
@@ -140,7 +141,7 @@ impl FileSystemService {
             .into());
         }
 
-        let mut sources: Vec<(Dir, PathBuf, String)> = Vec::with_capacity(file_count);
+        let mut sources: Vec<(Arc<Dir>, PathBuf, String)> = Vec::with_capacity(file_count);
         for path in &input_files {
             let resolved = self.resolve(Path::new(path)).await?;
             let filename = resolved
@@ -157,10 +158,10 @@ impl FileSystemService {
                     )
                 })?
                 .to_string();
-            sources.push((resolved.dir, resolved.rel, filename));
+            sources.push((Arc::clone(&resolved.dir), resolved.rel, filename));
         }
 
-        let target_dir = resolved_target.dir.try_clone()?;
+        let target_dir = Arc::clone(&resolved_target.dir);
         let target_rel = resolved_target.rel.clone();
 
         let zip_file_size = tokio::task::spawn_blocking(move || {
