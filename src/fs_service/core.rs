@@ -33,14 +33,17 @@ pub struct AllowedDir {
     /// long-path support. `None` for local roots.
     pub unc_root: Option<PathBuf>,
     /// The `cap-std` directory handle that confines access to this subtree.
-    pub dir: Dir,
+    ///
+    /// Shared so resolving or traversing a root doesn't open another descriptor.
+    pub dir: Arc<Dir>,
 }
 
 /// The result of resolving a requested path against the allowed directories.
 ///
 /// Carries the confined directory handle and the relative path to operate on.
 pub struct Resolved {
-    pub dir: Dir,
+    /// Shared handle to the allowed root. Cloning shares the descriptor.
+    pub dir: Arc<Dir>,
     pub rel: PathBuf,
     /// Canonical absolute path, used for display and error messages only.
     pub display: PathBuf,
@@ -235,9 +238,17 @@ impl Resolved {
 /// root into `entries`. Local roots are confined by the cap-std handle; UNC
 /// roots use ambient enumeration with `symlink_metadata` (no-follow) so that a
 /// symlinked directory can never be traversed outside the allowed share.
+///
+/// All entries share `resolved`'s handle, so a traversal doesn't use one
+/// descriptor per entry.
 pub fn walk_dir(resolved: &Resolved, entries: &mut Vec<FsEntry>) -> io::Result<()> {
-    let dir = Arc::new(resolved.dir.try_clone()?);
-    walk_dir_inner(resolved, &dir, &resolved.rel, &resolved.display, entries)
+    walk_dir_inner(
+        resolved,
+        &resolved.dir,
+        &resolved.rel,
+        &resolved.display,
+        entries,
+    )
 }
 
 fn walk_dir_inner(
@@ -301,7 +312,7 @@ impl FileSystemService {
                 Ok(AllowedDir {
                     path,
                     unc_root,
-                    dir,
+                    dir: Arc::new(dir),
                 })
             })
             .collect();
@@ -327,7 +338,7 @@ impl FileSystemService {
                 Some(AllowedDir {
                     path,
                     unc_root,
-                    dir,
+                    dir: Arc::new(dir),
                 })
             })
             .collect();
@@ -416,7 +427,7 @@ impl FileSystemService {
                 }
 
                 return Ok(Resolved {
-                    dir: allowed_dir.dir.try_clone().map_err(ServiceError::from)?,
+                    dir: Arc::clone(&allowed_dir.dir),
                     rel,
                     display: clean,
                     unc_root: allowed_dir.unc_root.clone(),

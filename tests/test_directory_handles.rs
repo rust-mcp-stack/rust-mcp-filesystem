@@ -4,6 +4,7 @@ pub mod common;
 use common::create_temp_file;
 use rust_mcp_filesystem::fs_service::FileSystemService;
 use std::io::Read;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 #[cfg(unix)]
@@ -119,6 +120,36 @@ async fn test_list_directory_with_low_fd_limit() {
             assert_eq!(content, "needle\n");
         }
     }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn test_resolve_shares_handle_with_low_fd_limit() {
+    if !run_with_low_fd_limit("test_resolve_shares_handle_with_low_fd_limit") {
+        return;
+    }
+    let (dir, service) = large_directory();
+    let file = dir.path().join("file-0000.txt");
+
+    // Many resolved paths must not hold one descriptor each.
+    let mut resolved = Vec::with_capacity(FILE_COUNT);
+    for _ in 0..FILE_COUNT {
+        resolved.push(service.resolve(&file).await.unwrap());
+    }
+    assert!(
+        resolved
+            .iter()
+            .all(|entry| Arc::ptr_eq(&entry.dir, &resolved[0].dir))
+    );
+
+    let mut content = String::new();
+    resolved[0]
+        .dir
+        .open(&resolved[0].rel)
+        .unwrap()
+        .read_to_string(&mut content)
+        .unwrap();
+    assert_eq!(content, "needle\n");
 }
 
 #[tokio::test]
