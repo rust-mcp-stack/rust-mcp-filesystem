@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.5.0](https://github.com/rust-mcp-stack/rust-mcp-filesystem/compare/v0.4.5...v0.5.0) (2026-11-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* share resolved directory handles via Arc ([#102](https://github.com/rust-mcp-stack/rust-mcp-filesystem/issues/102))
+* FsEntry.dir is now Arc<Dir>. Wrap manually constructed handles with Arc::new and use Arc::clone to share an entry's root handle.
+
+### 🐛 Bug Fixes
+
+* Share directory handles across entries ([#99](https://github.com/rust-mcp-stack/rust-mcp-filesystem/issues/99)) ([7cbc675](https://github.com/rust-mcp-stack/rust-mcp-filesystem/commit/7cbc675498b8e1731b53fe2852119f937c423493))
+
+
+### 🚜 Code Refactoring
+
+* Share resolved directory handles via Arc ([#102](https://github.com/rust-mcp-stack/rust-mcp-filesystem/issues/102)) ([0767ed8](https://github.com/rust-mcp-stack/rust-mcp-filesystem/commit/0767ed8607dddf41da03589b827b5cce80b6e40b))
+
 ## [0.4.5](https://github.com/rust-mcp-stack/rust-mcp-filesystem/compare/v0.4.4...v0.4.5) (2026-08-29)
 
 
