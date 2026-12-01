@@ -272,9 +272,9 @@ jobs:
           RELEASE_COMMIT: "${{ github.sha }}"
         run: |
           # If we're editing a release in place, we need to upload things ahead of time
-          gh release upload "${{ needs.plan.outputs.tag }}" artifacts/*
+          gh release upload "${{ needs.plan.outputs.tag }}" artifacts/* --clobber
 
-          gh release edit "${{ needs.plan.outputs.tag }}" --target "$RELEASE_COMMIT" $PRERELEASE_FLAG --draft=false
+          gh release edit "${{ needs.plan.outputs.tag }}" $PRERELEASE_FLAG --draft=false
 
   publish-homebrew-formula:
     needs:

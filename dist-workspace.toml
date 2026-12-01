@@ -25,6 +25,8 @@ tap = "rust-mcp-stack/homebrew-tap"
 publish-jobs = ["homebrew", "npm"]
 # A namespace to use when publishing this package to the npm registry
 npm-scope = "@rustmcp"
+# release.yml is hand-patched (no --target) per axodotdev/cargo-dist#2415 / cli/cli#9514
+allow-dirty = ["ci"]
 
 [dist.github-custom-runners]
 global = "ubuntu-22.04"
@@ -41,8 +43,6 @@ container = { image = "quay.io/pypa/manylinux_2_28_x86_64", host = "x86_64-unkno
 # retired on 2026-11-02 (jobs fail with "configuration is not supported").
 [dist.github-custom-runners.aarch64-apple-darwin]
 runner = "macos-15"
-
-# allow-dirty = ["ci"]
 
 # [dist.github-custom-runners.x86_64-unknown-linux-gnu]
 # container = { image = "quay.io/pypa/manylinux_2_28_x86_64", host = "x86_64-unknown-linux-musl" }
