@@ -6,7 +6,7 @@
 
 <!-- x-release-please-start-version -->
 
-# Rust MCP FileSystem (v0.4.5)
+# Rust MCP FileSystem (v0.5.0)
 
 <!-- x-release-please-end -->
 

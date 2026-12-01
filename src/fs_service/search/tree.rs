@@ -177,7 +177,6 @@ impl FileSystemService {
 
         let mut entries = Vec::new();
         let names = resolved.read_dir_names(&resolved.rel)?;
-        let dir = Arc::new(resolved.dir.try_clone()?);
 
         for name in names {
             let name_string = name.to_string_lossy().into_owned();
@@ -193,7 +192,7 @@ impl FileSystemService {
             let len = meta.as_ref().map_or(0, |m| m.len());
 
             entries.push(FsEntry {
-                dir: Arc::clone(&dir),
+                dir: Arc::clone(&resolved.dir),
                 rel,
                 display: resolved.display.join(&name),
                 file_name: name_string,

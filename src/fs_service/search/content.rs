@@ -2,6 +2,7 @@ use crate::{
     error::ServiceResult,
     fs_service::{FileSystemService, utils::escape_regex},
 };
+use cap_std::fs::Dir;
 use grep::{
     matcher::{Match, Matcher},
     regex::RegexMatcherBuilder,
@@ -49,6 +50,24 @@ impl FileSystemService {
     ) -> ServiceResult<Option<FileSearchResult>> {
         let resolved = self.resolve(file_path.as_ref()).await?;
 
+        self.content_search_confined(
+            query,
+            &resolved.dir,
+            &resolved.rel,
+            &resolved.display,
+            is_regex,
+        )
+    }
+
+    /// Searches a file through an already-resolved handle.
+    fn content_search_confined(
+        &self,
+        query: &str,
+        dir: &Dir,
+        rel: &Path,
+        display: &Path,
+        is_regex: Option<bool>,
+    ) -> ServiceResult<Option<FileSearchResult>> {
         let query = if is_regex.unwrap_or_default() {
             query.to_string()
         } else {
@@ -61,7 +80,7 @@ impl FileSystemService {
 
         let mut searcher = Searcher::new();
         let mut result = FileSearchResult {
-            file_path: resolved.display.clone(),
+            file_path: display.to_path_buf(),
             matches: vec![],
         };
 
@@ -69,7 +88,7 @@ impl FileSystemService {
 
         // Open through the confined directory handle and search the reader,
         // so the search cannot escape the allowed directory via a symlink.
-        let file = resolved.dir.open(&resolved.rel)?.into_std();
+        let file = dir.open(rel)?.into_std();
 
         searcher.search_reader(
             &matcher,
@@ -183,10 +202,14 @@ impl FileSystemService {
 
         let mut results: Vec<FileSearchResult> = Vec::new();
         for entry in entries.into_iter().filter(|e| e.is_file()) {
-            if let Ok(Some(result)) = self
-                .content_search(query, &entry.display, Some(is_regex))
-                .await
-            {
+            // Search through the traversal's handle instead of re-resolving the path.
+            if let Ok(Some(result)) = self.content_search_confined(
+                query,
+                &entry.dir,
+                &entry.rel,
+                &entry.display,
+                Some(is_regex),
+            ) {
                 results.push(result);
             }
         }
