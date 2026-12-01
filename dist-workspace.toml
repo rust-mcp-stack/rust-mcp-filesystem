@@ -6,7 +6,7 @@ members = ["cargo:."]
 # Path that installers should place binaries in
 install-path = "~/.rust-mcp-stack/bin"
 # The preferred dist version to use in CI (Cargo.toml SemVer syntax)
-cargo-dist-version = "0.32.0"
+cargo-dist-version = "0.34.0"
 # CI backends to support
 ci = "github"
 # The installers to generate for each app
@@ -36,6 +36,11 @@ runner = "ubuntu-22.04"
 [dist.github-custom-runners.aarch64-unknown-linux-gnu]
 runner = "ubuntu-22.04"
 container = { image = "quay.io/pypa/manylinux_2_28_x86_64", host = "x86_64-unknown-linux-musl" }
+
+# Pin the Apple Silicon runner: cargo-dist's default was macos-14, which GitHub
+# retired on 2026-11-02 (jobs fail with "configuration is not supported").
+[dist.github-custom-runners.aarch64-apple-darwin]
+runner = "macos-15"
 
 # allow-dirty = ["ci"]
 
