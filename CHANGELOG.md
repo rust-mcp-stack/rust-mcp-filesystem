@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/rust-mcp-stack/rust-mcp-filesystem/compare/v0.5.0...v0.5.1) (2026-12-05)
+
+
+### 🐛 Bug Fixes
+
+* Respond to server/discover before initialize ([#104](https://github.com/rust-mcp-stack/rust-mcp-filesystem/issues/104)) ([#105](https://github.com/rust-mcp-stack/rust-mcp-filesystem/issues/105)) ([978d046](https://github.com/rust-mcp-stack/rust-mcp-filesystem/commit/978d046a00227d7ba97d6eb38eb195c7db35a833))
+
 ## [0.5.0](https://github.com/rust-mcp-stack/rust-mcp-filesystem/compare/v0.4.5...v0.5.0) (2026-11-28)
 
 
