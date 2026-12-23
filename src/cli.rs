@@ -1,3 +1,6 @@
+use crate::fs_service::{
+    MAX_ZIP_ARCHIVE_BYTES, MAX_ZIP_ENTRIES, MAX_ZIP_ENTRY_BYTES, MAX_ZIP_TOTAL_EXTRACTED_BYTES,
+};
 use crate::tools::FileSystemTools;
 use clap::{Parser, arg, command};
 use std::collections::HashSet;
@@ -35,6 +38,42 @@ pub struct CommandArguments {
         env = "ENABLE_ROOTS"
     )]
     pub enable_roots: bool,
+
+    #[arg(
+        long = "max-unzip-entry-size",
+        env = "MAX_UNZIP_ENTRY_SIZE",
+        default_value_t = MAX_ZIP_ENTRY_BYTES,
+        value_name = "BYTES",
+        help = "Maximum expanded size in bytes for a single extracted ZIP entry. Set to 0 to disable this limit. Defaults to 100 MiB."
+    )]
+    pub max_unzip_entry_size: u64,
+
+    #[arg(
+        long = "max-unzip-total-size",
+        env = "MAX_UNZIP_TOTAL_SIZE",
+        default_value_t = MAX_ZIP_TOTAL_EXTRACTED_BYTES,
+        value_name = "BYTES",
+        help = "Maximum combined expanded size in bytes for all entries extracted from a ZIP archive. Set to 0 to disable this limit. Defaults to 512 MiB."
+    )]
+    pub max_unzip_total_size: u64,
+
+    #[arg(
+        long = "max-unzip-archive-size",
+        env = "MAX_UNZIP_ARCHIVE_SIZE",
+        default_value_t = MAX_ZIP_ARCHIVE_BYTES,
+        value_name = "BYTES",
+        help = "Maximum compressed ZIP archive size in bytes accepted by unzip_file. Set to 0 to disable this limit. Defaults to 256 MiB."
+    )]
+    pub max_unzip_archive_size: u64,
+
+    #[arg(
+        long = "max-unzip-entries",
+        env = "MAX_UNZIP_ENTRIES",
+        default_value_t = MAX_ZIP_ENTRIES,
+        value_name = "COUNT",
+        help = "Maximum number of entries accepted in a ZIP archive. Set to 0 to disable this limit. Defaults to 10000."
+    )]
+    pub max_unzip_entries: usize,
 
     #[arg(
         help = "List of directories that are permitted for the operation. It is required when 'enable-roots' is not provided OR client does not support Roots.",

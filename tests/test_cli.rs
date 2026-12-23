@@ -184,3 +184,46 @@ fn test_disable_tools_long_flag() {
         Some(vec!["read_text_file".to_string()])
     );
 }
+
+#[test]
+fn test_parse_unzip_limits_defaults() {
+    let args = ["mcp-server", "/path/to/dir"];
+    let result = parse_args(&args).unwrap();
+    assert_eq!(
+        result.max_unzip_entry_size,
+        rust_mcp_filesystem::fs_service::MAX_ZIP_ENTRY_BYTES
+    );
+    assert_eq!(
+        result.max_unzip_total_size,
+        rust_mcp_filesystem::fs_service::MAX_ZIP_TOTAL_EXTRACTED_BYTES
+    );
+    assert_eq!(
+        result.max_unzip_archive_size,
+        rust_mcp_filesystem::fs_service::MAX_ZIP_ARCHIVE_BYTES
+    );
+    assert_eq!(
+        result.max_unzip_entries,
+        rust_mcp_filesystem::fs_service::MAX_ZIP_ENTRIES
+    );
+}
+
+#[test]
+fn test_parse_unzip_limits_custom() {
+    let args = [
+        "mcp-server",
+        "--max-unzip-entry-size",
+        "2048",
+        "--max-unzip-total-size",
+        "4096",
+        "--max-unzip-archive-size",
+        "8192",
+        "--max-unzip-entries",
+        "10",
+        "/path/to/dir",
+    ];
+    let result = parse_args(&args).unwrap();
+    assert_eq!(result.max_unzip_entry_size, 2048);
+    assert_eq!(result.max_unzip_total_size, 4096);
+    assert_eq!(result.max_unzip_archive_size, 8192);
+    assert_eq!(result.max_unzip_entries, 10);
+}

@@ -50,7 +50,8 @@ impl ZipFiles {
     description = "Extracts the contents of a ZIP archive to a specified target directory.
 It takes a source ZIP file path and a target extraction directory.
 The tool decompresses all files and directories stored in the ZIP, recreating their structure in the target location.
-Both the source ZIP file and the target directory should reside within allowed directories.",
+Both the source ZIP file and the target directory should reside within allowed directories.
+Extraction is streamed and subject to configurable safety limits on archive size, per-entry and total expanded size, and entry count; partial output is removed if extraction fails or a limit is exceeded.",
 icons = [
     (src = "https://rust-mcp-stack.github.io/rust-mcp-filesystem/_media/tool_icons/unzip_file.png",
     mime_type = "image/png",

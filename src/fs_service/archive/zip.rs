@@ -4,7 +4,7 @@ use crate::{
 };
 use cap_std::fs::Dir;
 use glob_match::glob_match;
-use std::io::{Read, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use zip::CompressionMethod;
@@ -92,11 +92,9 @@ impl FileSystemService {
                 })?;
 
                 let mut input_file = dir.open(entry_rel)?;
-                let mut buffer = Vec::new();
-                input_file.read_to_end(&mut buffer)?;
 
                 zip_writer.start_file(entry_str, options)?;
-                zip_writer.write_all(&buffer)?;
+                io::copy(&mut input_file, &mut zip_writer)?;
                 zip_writer.flush()?;
             }
 
@@ -172,11 +170,9 @@ impl FileSystemService {
 
             for (dir, rel, filename) in &sources {
                 let mut input_file = dir.open(rel)?;
-                let mut buffer = Vec::new();
-                input_file.read_to_end(&mut buffer)?;
 
                 zip_writer.start_file(filename, options)?;
-                zip_writer.write_all(&buffer)?;
+                io::copy(&mut input_file, &mut zip_writer)?;
                 zip_writer.flush()?;
             }
 
