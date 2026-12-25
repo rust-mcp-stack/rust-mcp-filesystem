@@ -107,8 +107,24 @@ impl FileSystemService {
 
     /// Calculates the total size (in bytes) of all files within a directory tree.
     pub async fn calculate_directory_size(&self, root_path: &Path) -> ServiceResult<u64> {
+        self.calculate_directory_size_with_limit(root_path, None)
+            .await
+    }
+
+    pub async fn calculate_directory_size_with_limit(
+        &self,
+        root_path: &Path,
+        max_entries: Option<usize>,
+    ) -> ServiceResult<u64> {
         let entries = self
-            .search_files_iter(root_path, "**/*".to_string(), vec![], None, None)
+            .search_files_iter_with_limit(
+                root_path,
+                "**/*".to_string(),
+                vec![],
+                None,
+                None,
+                max_entries,
+            )
             .await?;
 
         let total_size: u64 = entries

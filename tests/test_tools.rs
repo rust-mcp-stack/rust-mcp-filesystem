@@ -129,6 +129,131 @@ async fn test_create_directory_invalid_path() {
     assert!(matches!(err, CallToolError { .. }));
 }
 
+#[tokio::test]
+async fn test_search_files_tool_traversal_limit() {
+    let (temp_dir, service, _) = setup_service(vec!["dir1".to_string()]);
+    let root = temp_dir.join("dir1");
+    let first = common::create_temp_file(&root, "a.txt", "needle");
+    common::create_temp_file(&root, "b.txt", "needle");
+    let mut params = SearchFiles {
+        path: root.to_str().unwrap().to_string(),
+        pattern: "*.txt".into(),
+        exclude_patterns: None,
+        min_bytes: None,
+        max_bytes: None,
+        max_entries: Some(2),
+    };
+    let result = SearchFiles::run_tool(params.clone(), &service)
+        .await
+        .unwrap();
+    assert!(format!("{:?}", result.content).contains(first.to_str().unwrap()));
+    params.max_entries = Some(1);
+    let error = SearchFiles::run_tool(params, &service).await.unwrap_err();
+    let message = format!("{error:?}");
+    assert!(message.contains("traversal exceeded 1 entries"));
+    assert!(message.contains("narrow the search path"));
+}
+
+#[tokio::test]
+async fn test_find_duplicate_files_tool_traversal_limit() {
+    let (temp_dir, service, _) = setup_service(vec!["dir1".to_string()]);
+    let root = temp_dir.join("dir1");
+    let first = common::create_temp_file(&root, "a.txt", "needle");
+    let second = common::create_temp_file(&root, "b.txt", "needle");
+    let mut params = FindDuplicateFiles {
+        root_path: root.to_str().unwrap().to_string(),
+        pattern: None,
+        exclude_patterns: None,
+        min_bytes: None,
+        max_bytes: None,
+        max_entries: Some(2),
+        output_format: None,
+    };
+    let result = FindDuplicateFiles::run_tool(params.clone(), &service)
+        .await
+        .unwrap();
+    let content = format!("{:?}", result.content);
+    assert!(content.contains(first.to_str().unwrap()));
+    assert!(content.contains(second.to_str().unwrap()));
+    params.max_entries = Some(1);
+    let error = FindDuplicateFiles::run_tool(params, &service)
+        .await
+        .unwrap_err();
+    assert!(format!("{error:?}").contains("traversal exceeded 1 entries"));
+}
+
+#[tokio::test]
+async fn test_calculate_directory_size_tool_traversal_limit() {
+    let (temp_dir, service, _) = setup_service(vec!["dir1".to_string()]);
+    let root = temp_dir.join("dir1");
+    common::create_temp_file(&root, "a.txt", "needle");
+    common::create_temp_file(&root, "b.txt", "needle");
+    let mut params = CalculateDirectorySize {
+        root_path: root.to_str().unwrap().to_string(),
+        output_format: Some(FileSizeOutputFormat::Bytes),
+        max_entries: Some(2),
+    };
+    let result = CalculateDirectorySize::run_tool(params.clone(), &service)
+        .await
+        .unwrap();
+    match result.content.first().unwrap() {
+        ContentBlock::TextContent(text) => assert_eq!(text.text, "12"),
+        _ => panic!("Expected TextContent result"),
+    }
+    params.output_format = Some(FileSizeOutputFormat::HumanReadable);
+    assert!(
+        CalculateDirectorySize::run_tool(params.clone(), &service)
+            .await
+            .is_ok()
+    );
+    params.max_entries = Some(1);
+    let error = CalculateDirectorySize::run_tool(params, &service)
+        .await
+        .unwrap_err();
+    assert!(format!("{error:?}").contains("traversal exceeded 1 entries"));
+}
+
+#[tokio::test]
+async fn test_search_files_content_tool_traversal_limit() {
+    let (temp_dir, service, _) = setup_service(vec!["dir1".to_string()]);
+    let root = temp_dir.join("dir1");
+    let first = common::create_temp_file(&root, "a.txt", "needle");
+    common::create_temp_file(&root, "b.txt", "needle");
+    let mut params = SearchFilesContent {
+        path: root.to_str().unwrap().to_string(),
+        pattern: "*.txt".into(),
+        query: "needle".into(),
+        is_regex: None,
+        exclude_patterns: None,
+        min_bytes: None,
+        max_bytes: None,
+        max_entries: Some(2),
+    };
+    let result = SearchFilesContent::run_tool(params.clone(), &service)
+        .await
+        .unwrap();
+    assert!(format!("{:?}", result.content).contains(first.to_str().unwrap()));
+    let mut invalid_regex = params.clone();
+    invalid_regex.is_regex = Some(true);
+    invalid_regex.query = "[".into();
+    for path in [root.as_path(), first.as_path()] {
+        invalid_regex.path = path.to_str().unwrap().to_string();
+        let result = SearchFilesContent::run_tool(invalid_regex.clone(), &service)
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(true));
+        assert!(format!("{:?}", result.content).contains("No matches found"));
+    }
+    params.max_entries = Some(1);
+    let result = SearchFilesContent::run_tool(params, &service)
+        .await
+        .unwrap();
+    assert_eq!(result.is_error, Some(true));
+    let content = format!("{:?}", result.content);
+    assert!(content.contains("traversal exceeded 1 entries"));
+    assert!(content.contains("narrow the search path"));
+}
+
 // Github Issue #54
 // https://github.com/rust-mcp-stack/rust-mcp-filesystem/issues/54
 #[tokio::test]

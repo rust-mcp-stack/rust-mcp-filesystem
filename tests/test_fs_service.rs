@@ -696,6 +696,103 @@ async fn test_search_files() {
 }
 
 #[tokio::test]
+async fn test_search_traversal_limit_and_default() {
+    let (temp_dir, service, _) = setup_service(vec!["dir1".to_string()]);
+    let root = temp_dir.join("dir1");
+    for i in 0..4 {
+        create_temp_file(&root, &format!("file{i}.txt"), "needle");
+    }
+    let err = service
+        .search_files_with_limit(
+            &root,
+            "*.nomatch".into(),
+            vec!["*".into()],
+            None,
+            None,
+            Some(2),
+        )
+        .await
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("traversal exceeded 2 entries"));
+    assert!(err.to_string().contains("narrow the search path"));
+    assert_eq!(
+        service
+            .search_files(&root, "*.txt".into(), vec![], None, None)
+            .await
+            .unwrap()
+            .len(),
+        4
+    );
+    assert_eq!(
+        service
+            .search_files_with_limit(&root, "*.txt".into(), vec![], None, None, Some(4))
+            .await
+            .unwrap()
+            .len(),
+        4
+    );
+}
+
+#[tokio::test]
+async fn test_traversal_limit_shared_by_other_searches() {
+    let (temp_dir, service, _) = setup_service(vec!["dir1".to_string()]);
+    let root = temp_dir.join("dir1");
+    create_temp_file(&root, "nested/a.txt", "needle");
+    create_temp_file(&root, "nested/b.txt", "needle");
+    let duplicate = service
+        .find_duplicate_files_with_limit(&root, None, None, None, None, Some(2))
+        .await
+        .err()
+        .unwrap();
+    let size = service
+        .calculate_directory_size_with_limit(&root, Some(2))
+        .await
+        .err()
+        .unwrap();
+    let content = service
+        .search_files_content_with_limit(&root, "*.txt", "needle", false, None, None, None, Some(2))
+        .await
+        .err()
+        .unwrap();
+    for err in [duplicate, size, content] {
+        assert!(err.to_string().contains("traversal exceeded 2 entries"));
+    }
+    assert_eq!(
+        service
+            .find_duplicate_files_with_limit(&root, None, None, None, None, Some(3))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        service
+            .calculate_directory_size_with_limit(&root, Some(3))
+            .await
+            .unwrap(),
+        12
+    );
+    assert_eq!(
+        service
+            .search_files_content_with_limit(
+                &root,
+                "*.txt",
+                "needle",
+                false,
+                None,
+                None,
+                None,
+                Some(3)
+            )
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[tokio::test]
 async fn test_search_files_with_exclude() {
     let (temp_dir, service, _allowed_dirs) = setup_service(vec!["dir1".to_string()]);
     let dir_path = temp_dir.join("dir1");
