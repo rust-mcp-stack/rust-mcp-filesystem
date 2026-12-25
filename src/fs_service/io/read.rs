@@ -26,6 +26,10 @@ fn open_tokio(resolved: &crate::fs_service::Resolved) -> ServiceResult<File> {
 
 /// Returns `std::fs::Metadata` for a resolved path (file or directory).
 fn std_metadata(resolved: &crate::fs_service::Resolved) -> ServiceResult<fs::Metadata> {
+    if resolved.rel.as_os_str().is_empty() {
+        return Ok(resolved.dir.try_clone()?.into_std_file().metadata()?);
+    }
+
     match resolved.dir.open(&resolved.rel) {
         Ok(file) => Ok(file.into_std().metadata()?),
         Err(_) => Ok(resolved
