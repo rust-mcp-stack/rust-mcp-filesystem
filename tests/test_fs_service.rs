@@ -403,6 +403,17 @@ async fn test_get_file_stats() {
 }
 
 #[tokio::test]
+async fn test_get_file_stats_for_allowed_root() {
+    let (temp_dir, service, _allowed_dirs) = setup_service(vec!["dir1".to_string()]);
+    let root_path = temp_dir.join("dir1");
+
+    let result = service.get_file_stats(&root_path).await.unwrap();
+
+    assert!(result.is_directory);
+    assert!(!result.is_file);
+}
+
+#[tokio::test]
 async fn test_zip_directory() {
     let (temp_dir, service, _allowed_dirs) = setup_service(vec!["dir1".to_string()]);
 

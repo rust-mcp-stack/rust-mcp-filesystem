@@ -53,11 +53,49 @@ You can disable specific tools using the `-d` or `--disable-tools` flag:
 
 This example disables `write_file`, `edit_file` and `move_file`. See the [CLI Options](../guide/cli-command-options.md) documentation for more details.
 
+### Configuring ZIP Extraction Limits
+
+`unzip_file` has safe default limits for per-entry size, total expanded size, archive size, and entry count. You can override them with CLI flags:
+
+```json
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "rust-mcp-filesystem",
+      "args": [
+        "--max-unzip-entry-size", "524288000",
+        "--max-unzip-total-size", "1073741824",
+        "~/Documents"
+      ]
+    }
+  }
+}
+```
+
+Or with environment variables:
+
+```json
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "rust-mcp-filesystem",
+      "args": ["~/Documents"],
+      "env": {
+        "MAX_UNZIP_ENTRY_SIZE": "524288000",
+        "MAX_UNZIP_TOTAL_SIZE": "1073741824"
+      }
+    }
+  }
+}
+```
+
+See [ZIP Extraction Limits](../guide/cli-command-options.md#zip-extraction-limits) for the full list of options and defaults.
+
 ## Running via Docker
 
 **Note:** In the example below, all allowed directories are mounted to `/projects`,  and `/projects` is passed as the allowed directory argument to the server CLI. You can modify this as needed to fit your requirements.
 
-`ALLOW_WRITE`, `ENABLE_ROOTS`, and `DISABLE_TOOLS` environments could be used to enable write, MCP Roots support, and disable specific tools.
+`ALLOW_WRITE`, `ENABLE_ROOTS`, and `DISABLE_TOOLS` environments could be used to enable write, MCP Roots support, and disable specific tools. The ZIP extraction limits can also be configured via `MAX_UNZIP_ENTRY_SIZE`, `MAX_UNZIP_TOTAL_SIZE`, `MAX_UNZIP_ARCHIVE_SIZE`, and `MAX_UNZIP_ENTRIES` (pass them with `-e` in the Docker arguments).
 
 ```json
 {

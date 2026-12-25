@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.2](https://github.com/rust-mcp-stack/rust-mcp-filesystem/compare/v0.5.1...v0.5.2) (2026-12-25)
+
+
+### 🐛 Bug Fixes
+
+* Get_file_info for an allowed root directory ([#108](https://github.com/rust-mcp-stack/rust-mcp-filesystem/issues/108)) ([f5f5cbd](https://github.com/rust-mcp-stack/rust-mcp-filesystem/commit/f5f5cbdd7f3a96f9e601321ed2ac67f08a30ed31))
+* Stream ZIP extraction and enforce expansion limits ([#109](https://github.com/rust-mcp-stack/rust-mcp-filesystem/issues/109)) ([cb87790](https://github.com/rust-mcp-stack/rust-mcp-filesystem/commit/cb877902c5179d3967c1feb42f0273ba4825b462))
+
 ## [0.5.1](https://github.com/rust-mcp-stack/rust-mcp-filesystem/compare/v0.5.0...v0.5.1) (2026-12-05)
 
 

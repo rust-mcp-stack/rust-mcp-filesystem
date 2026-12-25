@@ -1,5 +1,6 @@
 use crate::{
     error::{ServiceError, ServiceResult},
+    fs_service::archive::unzip::UnzipLimits,
     fs_service::utils::{
         expand_home, is_unc_path, normalize_windows_drive_path, parse_file_path,
         strip_prefix_platform, strip_verbatim_prefix, trim_trailing_separator,
@@ -212,6 +213,44 @@ impl Resolved {
         }
     }
 
+    /// Creates `rel` exclusively (failing if it already exists), creating any
+    /// missing parent directories first. Used for archive extraction targets so
+    /// cleanup only removes a directory this operation created.
+    pub fn create_dir_rel_exclusive(&self, rel: &Path) -> ServiceResult<()> {
+        if let Some(root) = &self.unc_root {
+            let abs = root.join(rel);
+            if let Some(parent) = rel.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                std::fs::create_dir_all(root.join(parent))?;
+            }
+            std::fs::create_dir(&abs)?;
+            if let Err(err) = self.verify_unc_path(&abs, "Path escaped the allowed directory") {
+                let _ = std::fs::remove_dir(&abs);
+                return Err(err);
+            }
+            Ok(())
+        } else {
+            if let Some(parent) = rel.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                self.dir.create_dir_all(parent)?;
+            }
+            self.dir.create_dir(rel)?;
+            Ok(())
+        }
+    }
+
+    /// Removes a directory tree at `rel` (a path relative to the root). Used to
+    /// clean up partial archive extractions.
+    pub fn remove_dir_all_rel(&self, rel: &Path) -> io::Result<()> {
+        if let Some(root) = &self.unc_root {
+            std::fs::remove_dir_all(root.join(rel))
+        } else {
+            self.dir.remove_dir_all(rel)
+        }
+    }
+
     /// Renames this path to `dest`. Local roots use the confined cap-std handles;
     /// any UNC-involved move uses `std::fs::rename` with containment verification.
     pub fn rename_to(&self, dest: &Resolved) -> ServiceResult<()> {
@@ -364,6 +403,7 @@ fn walk_dir_inner(
 #[derive(Clone)]
 pub struct FileSystemService {
     allowed_dirs: Arc<RwLock<Arc<Vec<AllowedDir>>>>,
+    pub(super) unzip_limits: UnzipLimits,
 }
 
 impl FileSystemService {
@@ -393,7 +433,14 @@ impl FileSystemService {
 
         Ok(Self {
             allowed_dirs: Arc::new(RwLock::new(Arc::new(normalized_dirs?))),
+            unzip_limits: UnzipLimits::default(),
         })
+    }
+
+    /// Sets the safety limits used by `unzip_file`; `0` disables a limit.
+    pub fn with_unzip_limits(mut self, limits: UnzipLimits) -> Self {
+        self.unzip_limits = limits;
+        self
     }
 
     pub async fn allowed_directories(&self) -> Arc<Vec<PathBuf>> {

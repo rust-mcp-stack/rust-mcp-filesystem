@@ -9,7 +9,7 @@ This project is a pure Rust rewrite of the JavaScript-based **@modelcontextproto
 - **🔒 Read-Only by Default**: Starts with no write access, ensuring safety until explicitly configured otherwise.
 - **🔍 Advanced Glob Search**: Supports full glob pattern matching allowing precise filtering of files and directories using standard glob syntax.For example, patterns like `*.rs`, `src/**/*.txt`, and `logs/error-???.log` are valid and can be used to match specific file types, recursive directory searches, or patterned filenames.
 - **🔄 MCP Roots support**: enabling clients to dynamically modify the list of allowed directories (disabled by default).
-- **📦 ZIP Archive Support**: Tools to create ZIP archives from files or directories and extract ZIP files with ease.
+- **📦 ZIP Archive Support**: Tools to create ZIP archives from files or directories and extract ZIP files safely with configurable expansion limits and automatic cleanup on failure.
 - **🪶 Lightweight**: Standalone with no external dependencies (e.g., no Node.js, Python etc required), compiled to a single binary with a minimal resource footprint, ideal for both lightweight and extensive deployment scenarios.
 - **🎛️ Tool Disabling**: Disable specific tools to limit functionality and reduce the number of available tools, helping to save tokens.
 
@@ -25,13 +25,13 @@ Refer to the [quickstart](quickstart.md) guide for installation and configuratio
 <!-- x-release-please-start-version -->
 
 ```sh
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/rust-mcp-stack/rust-mcp-filesystem/releases/download/v0.5.1/rust-mcp-filesystem-installer.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/rust-mcp-stack/rust-mcp-filesystem/releases/download/v0.5.2/rust-mcp-filesystem-installer.sh | sh
 ```
 
 ##### **PowerShell script**
 
 ```sh
-powershell -ExecutionPolicy Bypass -c "irm https://github.com/rust-mcp-stack/rust-mcp-filesystem/releases/download/v0.5.1/rust-mcp-filesystem-installer.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/rust-mcp-stack/rust-mcp-filesystem/releases/download/v0.5.2/rust-mcp-filesystem-installer.ps1 | iex"
 ```
 
 ##### **Homebrew**
@@ -59,7 +59,7 @@ npm i -g @rustmcp/rust-mcp-filesystem@latest
 
 ##### **Download Binaries**
 
-https://github.com/rust-mcp-stack/rust-mcp-filesystem/releases/tag/v0.5.1
+https://github.com/rust-mcp-stack/rust-mcp-filesystem/releases/tag/v0.5.2
 
 <!-- x-release-please-end -->
 
