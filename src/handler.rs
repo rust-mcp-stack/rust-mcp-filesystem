@@ -1,7 +1,11 @@
 use crate::cli::CommandArguments;
 use crate::error::ServiceError;
 use crate::invoke_tools;
-use crate::{error::ServiceResult, fs_service::FileSystemService, tools::*};
+use crate::{
+    error::ServiceResult,
+    fs_service::{FileSystemService, UnzipLimits},
+    tools::*,
+};
 use async_trait::async_trait;
 use rust_mcp_sdk::McpServer;
 use rust_mcp_sdk::mcp_server::ServerHandler;
@@ -24,7 +28,13 @@ pub struct FileSystemHandler {
 
 impl FileSystemHandler {
     pub fn new(args: CommandArguments) -> ServiceResult<Self> {
-        let fs_service = FileSystemService::try_new(&args.allowed_directories)?;
+        let fs_service =
+            FileSystemService::try_new(&args.allowed_directories)?.with_unzip_limits(UnzipLimits {
+                max_archive_bytes: args.max_unzip_archive_size,
+                max_entry_bytes: args.max_unzip_entry_size,
+                max_total_bytes: args.max_unzip_total_size,
+                max_entries: args.max_unzip_entries,
+            });
         Ok(Self {
             fs_service: Arc::new(fs_service),
             readonly: !args.allow_write,

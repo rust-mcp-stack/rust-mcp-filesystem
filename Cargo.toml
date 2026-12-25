@@ -45,6 +45,7 @@ tokio-util = "0.7"
 zip = { version = "9", default-features = false, features = ["deflate", "lzma", "deflate64"] }
 rc-zip = "5"
 rc-zip-tokio = "4"
+positioned-io = "0.3"
 grep = "0.3"
 base64 =  "0.22"
 infer = "0.19.0"

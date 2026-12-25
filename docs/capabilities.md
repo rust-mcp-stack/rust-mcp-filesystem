@@ -360,7 +360,7 @@ Website: https://rust-mcp-stack.github.io/rust-mcp-filesystem
             <td>
                 <code><b>unzip_file</b></code>
             </td>
-            <td>Extracts the contents of a ZIP archive to a specified target directory.<br/>It takes a source ZIP file path and a target extraction directory.<br/>The tool decompresses all files and directories stored in the ZIP, recreating their structure in the target location.<br/>Both the source ZIP file and the target directory should reside within allowed directories.</td>
+            <td>Extracts the contents of a ZIP archive to a specified target directory.<br/>It takes a source ZIP file path and a target extraction directory.<br/>The tool decompresses all files and directories stored in the ZIP, recreating their structure in the target location.<br/>Both the source ZIP file and the target directory should reside within allowed directories.<br/>Extraction is streamed and subject to configurable safety limits on archive size, per-entry and total expanded size, and entry count; partial output is removed if extraction fails or a limit is exceeded.</td>
             <td>
                 <ul>
                     <li> <code>target_path</code> : string<br /></li>
