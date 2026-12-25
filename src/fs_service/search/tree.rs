@@ -1,24 +1,13 @@
+use super::files::excluded_path;
 use crate::{
     error::{ServiceError, ServiceResult},
     fs_service::{FileSystemService, FsEntry, utils::is_system_metadata_file, walk_dir},
 };
-use glob_match::glob_match;
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-
-fn is_excluded(exclude_patterns: &[String], rel: &Path) -> bool {
-    exclude_patterns.iter().any(|pattern| {
-        let glob = if pattern.contains('*') {
-            pattern.strip_prefix('/').unwrap_or(pattern).to_owned()
-        } else {
-            format!("*{pattern}*")
-        };
-        glob_match(&glob, rel.to_str().unwrap_or(""))
-    })
-}
 
 impl FileSystemService {
     /// Generates a JSON representation of a directory tree starting at the given path.
@@ -152,7 +141,7 @@ impl FileSystemService {
 
             // Relative path from the search root for exclusion matching.
             let rel_from_root = entry.rel.strip_prefix(&resolved.rel).unwrap_or(&entry.rel);
-            if is_excluded(&exclude_patterns, rel_from_root) {
+            if excluded_path(rel_from_root.to_str().unwrap_or(""), &exclude_patterns) {
                 continue;
             }
 

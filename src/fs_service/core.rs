@@ -288,8 +288,9 @@ fn walk_dir_inner(
     Ok(())
 }
 
+#[derive(Clone)]
 pub struct FileSystemService {
-    allowed_dirs: RwLock<Arc<Vec<AllowedDir>>>,
+    allowed_dirs: Arc<RwLock<Arc<Vec<AllowedDir>>>>,
 }
 
 impl FileSystemService {
@@ -318,7 +319,7 @@ impl FileSystemService {
             .collect();
 
         Ok(Self {
-            allowed_dirs: RwLock::new(Arc::new(normalized_dirs?)),
+            allowed_dirs: Arc::new(RwLock::new(Arc::new(normalized_dirs?))),
         })
     }
 
