@@ -39,10 +39,13 @@ runner = "ubuntu-22.04"
 runner = "ubuntu-22.04"
 container = { image = "quay.io/pypa/manylinux_2_28_x86_64", host = "x86_64-unknown-linux-musl" }
 
-# Pin the Apple Silicon runner: cargo-dist's default was macos-14, which GitHub
-# retired on 2026-11-02 (jobs fail with "configuration is not supported").
+# Cross-compile Apple Silicon binaries on the Intel macOS runner instead of
+# waiting for GitHub's arm64 macOS runner pool, which is frequently subject to
+# capacity constraints (jobs stay queued and are eventually cancelled/failed).
+# cargo-dist installs the aarch64-apple-darwin rustup target automatically when
+# the build target differs from the runner's host target.
 [dist.github-custom-runners.aarch64-apple-darwin]
-runner = "macos-15"
+runner = "macos-15-intel"
 
 # [dist.github-custom-runners.x86_64-unknown-linux-gnu]
 # container = { image = "quay.io/pypa/manylinux_2_28_x86_64", host = "x86_64-unknown-linux-musl" }
