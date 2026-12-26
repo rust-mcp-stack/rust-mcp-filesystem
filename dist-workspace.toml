@@ -25,7 +25,7 @@ tap = "rust-mcp-stack/homebrew-tap"
 publish-jobs = ["homebrew", "npm"]
 # A namespace to use when publishing this package to the npm registry
 npm-scope = "@rustmcp"
-# release.yml is hand-patched (no --target) per axodotdev/cargo-dist#2415 / cli/cli#9514
+# Skip checking whether the specified configuration files are up to date
 allow-dirty = ["ci"]
 
 [dist.github-custom-runners]
@@ -44,8 +44,11 @@ container = { image = "quay.io/pypa/manylinux_2_28_x86_64", host = "x86_64-unkno
 # capacity constraints (jobs stay queued and are eventually cancelled/failed).
 # cargo-dist installs the aarch64-apple-darwin rustup target automatically when
 # the build target differs from the runner's host target.
+[dist.github-custom-runners.x86_64-apple-darwin]
+runner = "macos-26-intel"
+
 [dist.github-custom-runners.aarch64-apple-darwin]
-runner = "macos-15-intel"
+runner = "macos-26-intel"
 
 # [dist.github-custom-runners.x86_64-unknown-linux-gnu]
 # container = { image = "quay.io/pypa/manylinux_2_28_x86_64", host = "x86_64-unknown-linux-musl" }
