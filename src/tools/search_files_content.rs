@@ -12,7 +12,8 @@ use std::fmt::Write;
                           "By default, it performs a literal text search; if the 'is_regex' parameter is set to true, it performs a regular expression (regex) search instead.",
                           "Optional 'min_bytes' and 'max_bytes' arguments can be used to filter files by size, ",
                           "ensuring that only files within the specified byte range are included in the search. ",
-                          "Ideal for finding specific code, comments, or text when you don’t know their exact location."),
+                          "Ideal for finding specific code, comments, or text when you don’t know their exact location.",
+                          " When path points to a single file, excludePatterns match the file name. Traversal is limited to 100,000 entries by default; exceeding it returns an error. Set max_entries or narrow the search path. Exclusions do not reduce enumeration."),
     destructive_hint = false,
     idempotent_hint = false,
     open_world_hint = false,
@@ -42,6 +43,8 @@ pub struct SearchFilesContent {
     pub min_bytes: Option<u64>,
     /// Maximum file size (in bytes) to include in the search (optional).
     pub max_bytes: Option<u64>,
+    /// Maximum enumerated entries (default 100,000); exceeding it returns an error.
+    pub max_entries: Option<u64>,
 }
 
 impl SearchFilesContent {
@@ -77,7 +80,7 @@ impl SearchFilesContent {
     ) -> std::result::Result<CallToolResult, CallToolError> {
         let is_regex = params.is_regex.unwrap_or_default();
         match context
-            .search_files_content(
+            .search_files_content_with_limit(
                 &params.path,
                 &params.pattern,
                 &params.query,
@@ -85,6 +88,9 @@ impl SearchFilesContent {
                 params.exclude_patterns.to_owned(),
                 params.min_bytes,
                 params.max_bytes,
+                params
+                    .max_entries
+                    .map(|limit| usize::try_from(limit).unwrap_or(usize::MAX)),
             )
             .await
         {

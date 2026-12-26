@@ -1,10 +1,77 @@
 use crate::{
     error::ServiceResult,
-    fs_service::{FileSystemService, FsEntry, utils::filesize_in_range, walk_dir},
+    fs_service::{FileSystemService, FsEntry, core::walk_dir_bounded, utils::filesize_in_range},
 };
 use glob_match::glob_match;
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, io::Read, path::Path};
+
+pub(super) fn search_glob(pattern: &str) -> String {
+    if pattern.contains('*') {
+        pattern.to_lowercase()
+    } else {
+        format!("**/*{}*", pattern.to_lowercase())
+    }
+}
+
+pub(super) fn name_matches(glob: &str, name: &str) -> bool {
+    glob_match(glob, &name.to_lowercase())
+}
+
+pub(super) fn excluded_path(path: &str, exclude_patterns: &[String]) -> bool {
+    exclude_patterns.iter().any(|pattern| {
+        let glob = if pattern.contains('*') {
+            pattern.strip_prefix('/').unwrap_or(pattern).to_owned()
+        } else {
+            format!("*{pattern}*")
+        };
+        glob_match(&glob, path)
+    })
+}
+
+fn filter_entries(
+    all_entries: Vec<FsEntry>,
+    resolved_rel: &Path,
+    glob_pattern: &str,
+    exclude_patterns: &[String],
+    min_bytes: Option<u64>,
+    max_bytes: Option<u64>,
+) -> Vec<FsEntry> {
+    all_entries
+        .into_iter()
+        .filter(|entry| {
+            matches_search(
+                entry,
+                resolved_rel,
+                glob_pattern,
+                exclude_patterns,
+                min_bytes,
+                max_bytes,
+            )
+        })
+        .collect()
+}
+
+fn matches_search(
+    entry: &FsEntry,
+    resolved_rel: &Path,
+    glob_pattern: &str,
+    exclude_patterns: &[String],
+    min_bytes: Option<u64>,
+    max_bytes: Option<u64>,
+) -> bool {
+    let relative_path = entry.rel.strip_prefix(resolved_rel).unwrap_or(&entry.rel);
+    if excluded_path(relative_path.to_str().unwrap_or(""), exclude_patterns) {
+        return false;
+    }
+    if !entry.is_dir
+        && (min_bytes.is_some() || max_bytes.is_some())
+        && !filesize_in_range(entry.len, min_bytes, max_bytes)
+    {
+        return false;
+    }
+    name_matches(glob_pattern, &entry.file_name)
+}
 
 impl FileSystemService {
     /// Searches for files in the directory tree starting at `root_path` that match the given `pattern`,
@@ -21,6 +88,27 @@ impl FileSystemService {
             .await
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub async fn search_files_with_limit(
+        &self,
+        root_path: &Path,
+        pattern: String,
+        exclude_patterns: Vec<String>,
+        min_bytes: Option<u64>,
+        max_bytes: Option<u64>,
+        max_entries: Option<usize>,
+    ) -> ServiceResult<Vec<FsEntry>> {
+        self.search_files_iter_with_limit(
+            root_path,
+            pattern,
+            exclude_patterns,
+            min_bytes,
+            max_bytes,
+            max_entries,
+        )
+        .await
+    }
+
     /// Returns files and directories in the tree rooted at `root_path` matching
     /// the given `pattern`, excluding paths matching `exclude_patterns`.
     ///
@@ -34,53 +122,43 @@ impl FileSystemService {
         min_bytes: Option<u64>,
         max_bytes: Option<u64>,
     ) -> ServiceResult<Vec<FsEntry>> {
+        self.search_files_iter_with_limit(
+            root_path,
+            pattern,
+            exclude_patterns,
+            min_bytes,
+            max_bytes,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn search_files_iter_with_limit(
+        &self,
+        root_path: &Path,
+        pattern: String,
+        exclude_patterns: Vec<String>,
+        min_bytes: Option<u64>,
+        max_bytes: Option<u64>,
+        max_entries: Option<usize>,
+    ) -> ServiceResult<Vec<FsEntry>> {
         let resolved = self.resolve(root_path).await?;
 
-        let updated_pattern = if pattern.contains('*') {
-            pattern.to_lowercase()
-        } else {
-            format!("**/*{}*", &pattern.to_lowercase())
-        };
-        let glob_pattern = updated_pattern;
+        let glob_pattern = search_glob(&pattern);
 
         // Confined recursive traversal.
         let mut all_entries = Vec::new();
-        walk_dir(&resolved, &mut all_entries)?;
+        walk_dir_bounded(&resolved, &mut all_entries, max_entries.unwrap_or(100_000))?;
 
-        let mut result = Vec::new();
-        for entry in all_entries {
-            // Compute the path relative to the search root for exclusion matching.
-            let relative_path = entry.rel.strip_prefix(&resolved.rel).unwrap_or(&entry.rel);
-
-            let should_exclude = exclude_patterns.iter().any(|pattern| {
-                let glob_pattern = if pattern.contains('*') {
-                    pattern.strip_prefix('/').unwrap_or(pattern).to_owned()
-                } else {
-                    format!("*{pattern}*")
-                };
-                glob_match(&glob_pattern, relative_path.to_str().unwrap_or(""))
-            });
-
-            if should_exclude {
-                continue;
-            }
-
-            // Enforce min/max bytes for files.
-            if !entry.is_dir
-                && (min_bytes.is_some() || max_bytes.is_some())
-                && !filesize_in_range(entry.len, min_bytes, max_bytes)
-            {
-                continue;
-            }
-
-            if !glob_match(&glob_pattern, &entry.file_name.to_lowercase()) {
-                continue;
-            }
-
-            result.push(entry);
-        }
-
-        Ok(result)
+        Ok(filter_entries(
+            all_entries,
+            &resolved.rel,
+            &glob_pattern,
+            &exclude_patterns,
+            min_bytes,
+            max_bytes,
+        ))
     }
 
     /// Finds groups of duplicate files within the given root path.
@@ -92,44 +170,51 @@ impl FileSystemService {
         min_bytes: Option<u64>,
         max_bytes: Option<u64>,
     ) -> ServiceResult<Vec<Vec<String>>> {
+        self.find_duplicate_files_with_limit(
+            root_path,
+            pattern,
+            exclude_patterns,
+            min_bytes,
+            max_bytes,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn find_duplicate_files_with_limit(
+        &self,
+        root_path: &Path,
+        pattern: Option<String>,
+        exclude_patterns: Option<Vec<String>>,
+        min_bytes: Option<u64>,
+        max_bytes: Option<u64>,
+        max_entries: Option<usize>,
+    ) -> ServiceResult<Vec<Vec<String>>> {
         let entries = self
-            .search_files_iter(
+            .search_files_iter_with_limit(
                 root_path,
                 pattern.unwrap_or("**/*".to_string()),
                 exclude_patterns.unwrap_or_default(),
                 min_bytes,
                 max_bytes,
+                max_entries,
             )
             .await?;
 
-        // Step 1: Group files by size.
-        let mut size_map: HashMap<u64, Vec<FsEntry>> = HashMap::new();
-        for entry in entries.into_iter().filter(|e| e.is_file()) {
-            size_map.entry(entry.len).or_default().push(entry);
-        }
-
-        // Filter out sizes with only one file.
-        let mut duplicate_groups: Vec<Vec<String>> = Vec::new();
-        for (_size, mut group) in size_map.into_iter().filter(|(_, g)| g.len() > 1) {
-            // Step 2: Group by SHA-256 of the first 4KB.
-            let mut quick_map: HashMap<Vec<u8>, Vec<FsEntry>> = HashMap::new();
-            for entry in group.drain(..) {
-                let hash = match quick_hash(&entry) {
-                    Some(h) => h,
-                    None => continue,
-                };
-                quick_map.entry(hash).or_default().push(entry);
-            }
-
-            // Step 3: For groups with multiple files, group by full hash.
-            for (_quick, mut quick_group) in quick_map.into_iter().filter(|(_, g)| g.len() > 1) {
-                let mut full_map: HashMap<Vec<u8>, Vec<String>> = HashMap::new();
-                for entry in quick_group.drain(..) {
-                    if let (Some(hash), Some(path)) = (full_hash(&entry), entry.display.to_str()) {
-                        full_map.entry(hash).or_default().push(path.to_string());
-                    }
-                }
-                for (_hash, paths) in full_map.into_iter().filter(|(_, p)| p.len() > 1) {
+        let mut duplicate_groups = Vec::new();
+        for (_size, group) in group_by_size(entries)
+            .into_iter()
+            .filter(|(_, g)| g.len() > 1)
+        {
+            for (_quick, quick_group) in group_by_quick_hash(group)
+                .into_iter()
+                .filter(|(_, g)| g.len() > 1)
+            {
+                for (_hash, paths) in group_by_full_hash(quick_group)
+                    .into_iter()
+                    .filter(|(_, p)| p.len() > 1)
+                {
                     duplicate_groups.push(paths);
                 }
             }
@@ -137,6 +222,36 @@ impl FileSystemService {
 
         Ok(duplicate_groups)
     }
+}
+
+fn group_by_size(entries: Vec<FsEntry>) -> HashMap<u64, Vec<FsEntry>> {
+    let mut groups: HashMap<u64, Vec<FsEntry>> = HashMap::new();
+    for entry in entries.into_iter().filter(|e| e.is_file()) {
+        groups.entry(entry.len).or_default().push(entry);
+    }
+    groups
+}
+
+fn group_by_quick_hash(mut entries: Vec<FsEntry>) -> HashMap<Vec<u8>, Vec<FsEntry>> {
+    let mut groups: HashMap<Vec<u8>, Vec<FsEntry>> = HashMap::new();
+    for entry in entries.drain(..) {
+        let hash = match quick_hash(&entry) {
+            Some(hash) => hash,
+            None => continue,
+        };
+        groups.entry(hash).or_default().push(entry);
+    }
+    groups
+}
+
+fn group_by_full_hash(mut entries: Vec<FsEntry>) -> HashMap<Vec<u8>, Vec<String>> {
+    let mut groups: HashMap<Vec<u8>, Vec<String>> = HashMap::new();
+    for entry in entries.drain(..) {
+        if let (Some(hash), Some(path)) = (full_hash(&entry), entry.display.to_str()) {
+            groups.entry(hash).or_default().push(path.to_string());
+        }
+    }
+    groups
 }
 
 fn quick_hash(entry: &FsEntry) -> Option<Vec<u8>> {

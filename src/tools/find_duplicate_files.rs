@@ -14,7 +14,7 @@ use std::{collections::BTreeMap, fmt::Write};
     "Optional `exclude_patterns` can be used to exclude certain files matching a glob.",
     "`min_bytes` and `max_bytes` are optional arguments that can be used to restrict the search to files with sizes within a specified range.",
     "The output_format argument specifies the format of the output and accepts either `text` or `json` (default: text).",
-    "Only works within allowed directories."),
+    " Traversal is limited to 100,000 entries by default; exceeding the limit returns an error. Set max_entries or narrow the search path. Exclusions do not reduce enumeration. Only works within allowed directories."),
     destructive_hint = false,
     idempotent_hint = false,
     open_world_hint = false,
@@ -38,6 +38,8 @@ pub struct FindDuplicateFiles {
     pub min_bytes: Option<u64>,
     /// Maximum file size (in bytes) to include in the search (optional).
     pub max_bytes: Option<u64>,
+    /// Maximum enumerated entries (default 100,000); exceeding it returns an error.
+    pub max_entries: Option<u64>,
     /// Specify the output format, accepts either `text` or `json` (default: text).
     #[json_schema(default = "text")]
     pub output_format: Option<OutputFormat>,
@@ -87,12 +89,15 @@ impl FindDuplicateFiles {
         context: &FileSystemService,
     ) -> std::result::Result<CallToolResult, CallToolError> {
         let duplicate_files = context
-            .find_duplicate_files(
+            .find_duplicate_files_with_limit(
                 Path::new(&params.root_path),
                 params.pattern.clone(),
                 params.exclude_patterns.clone(),
                 params.min_bytes.or(Some(1)),
                 params.max_bytes,
+                params
+                    .max_entries
+                    .map(|limit| usize::try_from(limit).unwrap_or(usize::MAX)),
             )
             .await
             .map_err(CallToolError::new)?;

@@ -146,6 +146,29 @@ impl Resolved {
         }
     }
 
+    /// Enumerates at most the remaining budget plus one sentinel entry.
+    fn read_dir_names_bounded(&self, base: &Path, remaining: usize) -> io::Result<Vec<OsString>> {
+        let count = remaining.saturating_add(1);
+        if let Some(root) = &self.unc_root {
+            std::fs::read_dir(root.join(base))?
+                .take(count)
+                .map(|entry| entry.map(|entry| entry.file_name()))
+                .collect()
+        } else if base.as_os_str().is_empty() {
+            self.dir
+                .entries()?
+                .take(count)
+                .map(|entry| entry.map(|entry| entry.file_name()))
+                .collect()
+        } else {
+            self.dir
+                .read_dir(base)?
+                .take(count)
+                .map(|entry| entry.map(|entry| entry.file_name()))
+                .collect()
+        }
+    }
+
     /// Metadata for a path relative to the root. For UNC roots this uses
     /// `symlink_metadata` (no following) so a symlink can never escape the share.
     pub fn entry_metadata(&self, rel: &Path) -> io::Result<std::fs::Metadata> {
@@ -287,7 +310,47 @@ pub fn walk_dir(resolved: &Resolved, entries: &mut Vec<FsEntry>) -> io::Result<(
         &resolved.rel,
         &resolved.display,
         entries,
+        None,
+        &mut 0,
     )
+}
+
+/// Collects entries up to the traversal limit without changing archive traversal.
+pub fn walk_dir_bounded(
+    resolved: &Resolved,
+    entries: &mut Vec<FsEntry>,
+    max_entries: usize,
+) -> io::Result<()> {
+    walk_dir_inner(
+        resolved,
+        &resolved.dir,
+        &resolved.rel,
+        &resolved.display,
+        entries,
+        Some(max_entries),
+        &mut 0,
+    )
+}
+
+fn bounded_read_dir_names(
+    resolved: &Resolved,
+    base: &Path,
+    max_entries: Option<usize>,
+    enumerated: &mut usize,
+) -> io::Result<Vec<OsString>> {
+    if let Some(max) = max_entries {
+        let remaining = max.saturating_sub(*enumerated);
+        let names = resolved.read_dir_names_bounded(base, remaining)?;
+        if names.len() > remaining {
+            return Err(io::Error::other(format!(
+                "traversal exceeded {max} entries; narrow the search path or pass an explicit max_entries limit"
+            )));
+        }
+        *enumerated += names.len();
+        Ok(names)
+    } else {
+        resolved.read_dir_names(base)
+    }
 }
 
 fn walk_dir_inner(
@@ -296,8 +359,10 @@ fn walk_dir_inner(
     base: &Path,
     display_base: &Path,
     entries: &mut Vec<FsEntry>,
+    max_entries: Option<usize>,
+    enumerated: &mut usize,
 ) -> io::Result<()> {
-    let names = resolved.read_dir_names(base)?;
+    let names = bounded_read_dir_names(resolved, base, max_entries, enumerated)?;
     for name in names {
         let name_string = name.to_string_lossy().into_owned();
 
@@ -321,14 +386,23 @@ fn walk_dir_inner(
         });
 
         if is_dir {
-            walk_dir_inner(resolved, dir, &rel, &display_base.join(&name), entries)?;
+            walk_dir_inner(
+                resolved,
+                dir,
+                &rel,
+                &display_base.join(&name),
+                entries,
+                max_entries,
+                enumerated,
+            )?;
         }
     }
     Ok(())
 }
 
+#[derive(Clone)]
 pub struct FileSystemService {
-    allowed_dirs: RwLock<Arc<Vec<AllowedDir>>>,
+    allowed_dirs: Arc<RwLock<Arc<Vec<AllowedDir>>>>,
     pub(super) unzip_limits: UnzipLimits,
 }
 
@@ -358,7 +432,7 @@ impl FileSystemService {
             .collect();
 
         Ok(Self {
-            allowed_dirs: RwLock::new(Arc::new(normalized_dirs?)),
+            allowed_dirs: Arc::new(RwLock::new(Arc::new(normalized_dirs?))),
             unzip_limits: UnzipLimits::default(),
         })
     }
