@@ -34,7 +34,10 @@ jobs:
           RUSTDOCFLAGS: "-Dwarnings"
         uses: crate-ci/typos@master
 
-      - uses: davidB/rust-cargo-make@v1
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-make
+          fallback: cargo-install
       - uses: taiki-e/install-action@nextest
 
       - name: Run cargo make check
