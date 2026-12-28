@@ -19,7 +19,7 @@ pub enum FileSizeOutputFormat {
     description = concat!("Calculates the total size of a directory specified by `root_path`.",
     "It recursively searches for files and sums their sizes. ",
     "The result can be returned in either a `human-readable` format or as `bytes`, depending on the specified `output_format` argument.",
-    " Traversal is limited to 100,000 entries by default; exceeding the limit returns an error. Set max_entries or narrow the search path. Exclusions do not reduce enumeration. Only works within allowed directories."),
+    "Only works within allowed directories."),
     destructive_hint = false,
     idempotent_hint = false,
     open_world_hint = false,
@@ -37,8 +37,6 @@ pub struct CalculateDirectorySize {
     /// Defines the output format, which can be either `human-readable` or `bytes`.
     #[json_schema(default = "human-readable")]
     pub output_format: Option<FileSizeOutputFormat>,
-    /// Maximum enumerated entries (default 100,000); exceeding it returns an error.
-    pub max_entries: Option<u64>,
 }
 
 impl CalculateDirectorySize {
@@ -47,12 +45,7 @@ impl CalculateDirectorySize {
         context: &FileSystemService,
     ) -> std::result::Result<CallToolResult, CallToolError> {
         let total_bytes = context
-            .calculate_directory_size_with_limit(
-                Path::new(&params.root_path),
-                params
-                    .max_entries
-                    .map(|limit| usize::try_from(limit).unwrap_or(usize::MAX)),
-            )
+            .calculate_directory_size(Path::new(&params.root_path))
             .await
             .map_err(CallToolError::new)?;
 

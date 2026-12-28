@@ -707,103 +707,6 @@ async fn test_search_files() {
 }
 
 #[tokio::test]
-async fn test_search_traversal_limit_and_default() {
-    let (temp_dir, service, _) = setup_service(vec!["dir1".to_string()]);
-    let root = temp_dir.join("dir1");
-    for i in 0..4 {
-        create_temp_file(&root, &format!("file{i}.txt"), "needle");
-    }
-    let err = service
-        .search_files_with_limit(
-            &root,
-            "*.nomatch".into(),
-            vec!["*".into()],
-            None,
-            None,
-            Some(2),
-        )
-        .await
-        .err()
-        .unwrap();
-    assert!(err.to_string().contains("traversal exceeded 2 entries"));
-    assert!(err.to_string().contains("narrow the search path"));
-    assert_eq!(
-        service
-            .search_files(&root, "*.txt".into(), vec![], None, None)
-            .await
-            .unwrap()
-            .len(),
-        4
-    );
-    assert_eq!(
-        service
-            .search_files_with_limit(&root, "*.txt".into(), vec![], None, None, Some(4))
-            .await
-            .unwrap()
-            .len(),
-        4
-    );
-}
-
-#[tokio::test]
-async fn test_traversal_limit_shared_by_other_searches() {
-    let (temp_dir, service, _) = setup_service(vec!["dir1".to_string()]);
-    let root = temp_dir.join("dir1");
-    create_temp_file(&root, "nested/a.txt", "needle");
-    create_temp_file(&root, "nested/b.txt", "needle");
-    let duplicate = service
-        .find_duplicate_files_with_limit(&root, None, None, None, None, Some(2))
-        .await
-        .err()
-        .unwrap();
-    let size = service
-        .calculate_directory_size_with_limit(&root, Some(2))
-        .await
-        .err()
-        .unwrap();
-    let content = service
-        .search_files_content_with_limit(&root, "*.txt", "needle", false, None, None, None, Some(2))
-        .await
-        .err()
-        .unwrap();
-    for err in [duplicate, size, content] {
-        assert!(err.to_string().contains("traversal exceeded 2 entries"));
-    }
-    assert_eq!(
-        service
-            .find_duplicate_files_with_limit(&root, None, None, None, None, Some(3))
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(
-        service
-            .calculate_directory_size_with_limit(&root, Some(3))
-            .await
-            .unwrap(),
-        12
-    );
-    assert_eq!(
-        service
-            .search_files_content_with_limit(
-                &root,
-                "*.txt",
-                "needle",
-                false,
-                None,
-                None,
-                None,
-                Some(3)
-            )
-            .await
-            .unwrap()
-            .len(),
-        2
-    );
-}
-
-#[tokio::test]
 async fn test_search_files_with_exclude() {
     let (temp_dir, service, _allowed_dirs) = setup_service(vec!["dir1".to_string()]);
     let dir_path = temp_dir.join("dir1");
@@ -1737,7 +1640,7 @@ async fn search_files_content() {
     assert_eq!(results[1].matches.len(), 2);
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn search_files_content_anchored_regex_and_literal() {
     let (temp_dir, service, _) = setup_service(vec!["dir_search".to_string()]);
     let root = temp_dir.join("dir_search");
@@ -1748,38 +1651,44 @@ async fn search_files_content_anchored_regex_and_literal() {
     create_temp_file(&root, "TARGET-DOC.md.backup", "## HEADING\n");
     let crlf_path = create_temp_file(&root, "TARGET-DOC.md.crlf", "## Heading\r\n");
     create_temp_file(&root, "unrelated.md", "## Heading\n");
-    for i in 0..400 {
-        create_temp_file(
-            &root.join(format!("dir{}", i / 40)),
-            &format!("file{i}.txt"),
-            "other",
-        );
-    }
-    let (regex, literal) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        tokio::join!(
-            service.search_files_content(
-                &root,
-                "TARGET-DOC.md",
-                "^## Heading$",
-                true,
-                None,
-                None,
-                None
-            ),
-            service.search_files_content(
-                &root,
-                "TARGET-DOC.md",
-                "## Heading",
-                false,
-                None,
-                None,
-                None
-            ),
+    let regex = service
+        .search_files_content(
+            &root,
+            "TARGET-DOC.md",
+            "^## Heading$",
+            true,
+            None,
+            None,
+            None,
         )
-    })
-    .await
-    .expect("search timed out");
-    let regex = regex.unwrap();
+        .await
+        .unwrap();
+    let literal = service
+        .search_files_content(
+            &root,
+            "TARGET-DOC.md",
+            "## Heading",
+            false,
+            None,
+            None,
+            None,
+        )
+        .await;
+    let extra_cr = create_temp_file(&root, "extra.md", "Heading\r\r\n");
+    assert!(
+        service
+            .content_search("^Heading$", &extra_cr, Some(true))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        service
+            .content_search("Heading\\r$", &extra_cr, Some(true))
+            .await
+            .unwrap()
+            .is_some()
+    );
     assert!(regex.iter().any(|result| result.file_path == crlf_path));
     let embedded_cr = create_temp_file(&root, "embedded.md", "prefix\rHeading\n");
     assert!(
@@ -1894,7 +1803,7 @@ async fn search_files_content_single_file_filters() {
 }
 
 #[tokio::test]
-async fn search_files_content_directory_filters_and_shared_roots() {
+async fn search_files_content_directory_filters() {
     let (temp_dir, service, _) = setup_service(vec!["dir_search".to_string()]);
     let root = temp_dir.join("dir_search");
     create_temp_file(&root, "keep.md", "Heading");
@@ -1914,85 +1823,6 @@ async fn search_files_content_directory_filters_and_shared_roots() {
         .unwrap();
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].file_path.file_name().unwrap(), "keep.md");
-    let clone = service.clone();
-    service.update_allowed_paths(Vec::new()).await;
-    assert!(
-        clone
-            .search_files_content(&root, "*.md", "Heading", false, None, None, None)
-            .await
-            .is_err()
-    );
-}
-
-#[cfg(unix)]
-#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-async fn search_files_content_blocking_traversal_does_not_block_runtime() {
-    use std::time::{Duration, Instant};
-    let (temp_dir, service, _) = setup_service(vec!["dir_search".to_string()]);
-    let root = temp_dir.join("dir_search");
-    let slow = root.join("slow");
-    fs::create_dir_all(&slow).unwrap();
-    let fast = root.join("fast");
-    fs::create_dir_all(&fast).unwrap();
-    create_temp_file(&fast, "target.md", "literal");
-    let fifo = slow.join("blocked.fifo");
-    assert!(
-        std::process::Command::new("mkfifo")
-            .arg(&fifo)
-            .status()
-            .unwrap()
-            .success()
-    );
-    struct WriterGuard(Option<std::thread::JoinHandle<()>>);
-    impl Drop for WriterGuard {
-        fn drop(&mut self) {
-            if let Some(writer) = self.0.take() {
-                let _ = writer.join();
-            }
-        }
-    }
-    let mut writer = WriterGuard(Some(std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(1500));
-        std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(fifo)
-            .unwrap();
-    })));
-    let start = Instant::now();
-    let service = std::sync::Arc::new(service);
-    let search_service = service.clone();
-    let blocked = tokio::spawn(async move {
-        search_service
-            .search_files_content(slow, "*.md", "^## Heading$", true, None, None, None)
-            .await
-    });
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    let result = tokio::time::timeout(
-        Duration::from_millis(500),
-        service.search_files_content(&fast, "target.md", "literal", false, None, None, None),
-    )
-    .await;
-    let elapsed = start.elapsed();
-    blocked.abort();
-    let after_cancel = tokio::time::timeout(
-        Duration::from_millis(500),
-        service.search_files_content(&fast, "target.md", "literal", false, None, None, None),
-    )
-    .await;
-    writer.0.take().unwrap().join().unwrap();
-    assert_eq!(result.expect("literal search timed out").unwrap().len(), 1);
-    assert_eq!(
-        after_cancel
-            .expect("runtime stalled after cancellation")
-            .unwrap()
-            .len(),
-        1
-    );
-    assert!(
-        elapsed < Duration::from_secs(1),
-        "runtime was blocked for {elapsed:?}"
-    );
 }
 
 #[tokio::test]

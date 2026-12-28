@@ -1,6 +1,6 @@
 use super::files::{excluded_path, name_matches, search_glob};
 use crate::{
-    error::{ServiceError, ServiceResult},
+    error::ServiceResult,
     fs_service::{
         FileSystemService,
         utils::{escape_regex, filesize_in_range},
@@ -10,9 +10,11 @@ use cap_std::fs::Dir;
 use grep::{
     matcher::{Match, Matcher},
     regex::{RegexMatcher, RegexMatcherBuilder},
-    searcher::{BinaryDetection, Searcher, sinks::UTF8},
 };
-use std::path::{Path, PathBuf};
+use std::{
+    io::{BufRead, BufReader},
+    path::{Path, PathBuf},
+};
 
 const SNIPPET_MAX_LENGTH: usize = 200;
 const SNIPPET_BACKWARD_CHARS: usize = 30;
@@ -37,11 +39,8 @@ pub struct FileSearchResult {
     pub matches: Vec<ContentMatchResult>,
 }
 
-fn build_matchers(
-    query: &str,
-    is_regex: Option<bool>,
-) -> ServiceResult<(RegexMatcher, RegexMatcher)> {
-    let query = if is_regex.unwrap_or_default() {
+fn build_matcher(query: &str, is_regex: bool) -> ServiceResult<RegexMatcher> {
+    let query = if is_regex {
         query.to_string()
     } else {
         escape_regex(query)
@@ -50,13 +49,7 @@ fn build_matchers(
     let matcher = RegexMatcherBuilder::new()
         .case_insensitive(true)
         .build(query.as_str())?;
-    let line_matcher = RegexMatcherBuilder::new()
-        .case_insensitive(true)
-        .multi_line(true)
-        .crlf(true)
-        .line_terminator(None)
-        .build(query.as_str())?;
-    Ok((matcher, line_matcher))
+    Ok(matcher)
 }
 
 impl FileSystemService {
@@ -76,51 +69,41 @@ impl FileSystemService {
     ) -> ServiceResult<Option<FileSearchResult>> {
         let resolved = self.resolve(file_path.as_ref()).await?;
 
-        let matchers = build_matchers(query, is_regex)?;
-        self.content_search_confined(&matchers, &resolved.dir, &resolved.rel, &resolved.display)
+        let matcher = build_matcher(query, is_regex.unwrap_or_default())?;
+        self.content_search_confined(&matcher, &resolved.dir, &resolved.rel, &resolved.display)
     }
 
     /// Searches a file through an already-resolved handle.
     fn content_search_confined(
         &self,
-        (matcher, line_matcher): &(RegexMatcher, RegexMatcher),
+        matcher: &RegexMatcher,
         dir: &Dir,
         rel: &Path,
         display: &Path,
     ) -> ServiceResult<Option<FileSearchResult>> {
-        let mut searcher = Searcher::new();
         let mut result = FileSearchResult {
             file_path: display.to_path_buf(),
             matches: vec![],
         };
 
-        searcher.set_binary_detection(BinaryDetection::quit(b'\x00'));
-
-        // Open through the confined directory handle and search the reader,
-        // so the search cannot escape the allowed directory via a symlink.
         let file = dir.open(rel)?.into_std();
-
-        searcher.search_reader(
-            line_matcher,
-            file,
-            UTF8(|line_number, line| {
-                let searchable_line = line.trim_end_matches(['\r', '\n']);
-                let original_line = line.strip_suffix('\n').unwrap_or(line);
-                let Some(actual_match) = matcher
-                    .find(original_line.as_bytes())?
-                    .or(matcher.find(searchable_line.as_bytes())?)
-                else {
-                    return Ok(true);
-                };
-
+        // Lines strips one LF or CRLF and preserves embedded or standalone CR bytes.
+        for (index, line) in BufReader::new(file).lines().enumerate() {
+            let line = line?;
+            if line.contains('\0') {
+                break;
+            }
+            if let Some(actual_match) = matcher
+                .find(line.as_bytes())
+                .map_err(std::io::Error::other)?
+            {
                 result.matches.push(ContentMatchResult {
-                    line_number,
+                    line_number: index as u64 + 1,
                     start_pos: actual_match.start(),
-                    line_text: self.extract_snippet(line, actual_match, None, None),
+                    line_text: self.extract_snippet(&line, actual_match, None, None),
                 });
-                Ok(true)
-            }),
-        )?;
+            }
+        }
 
         if result.matches.is_empty() {
             return Ok(None);
@@ -146,7 +129,10 @@ impl FileSystemService {
         let line = line.trim();
 
         // Calculate the desired start byte index by adjusting match start for trimming and backward chars
-        let desired_start = (match_result.start() - start_pos).saturating_sub(backward_chars);
+        let desired_start = match_result
+            .start()
+            .saturating_sub(start_pos)
+            .saturating_sub(backward_chars);
 
         // Find the nearest valid UTF-8 character boundary at or after desired_start
         let snippet_start = line
@@ -207,109 +193,54 @@ impl FileSystemService {
         min_bytes: Option<u64>,
         max_bytes: Option<u64>,
     ) -> ServiceResult<Vec<FileSearchResult>> {
-        self.search_files_content_with_limit(
-            root_path,
-            pattern,
-            query,
-            is_regex,
-            exclude_patterns,
-            min_bytes,
-            max_bytes,
-            None,
-        )
-        .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub async fn search_files_content_with_limit(
-        &self,
-        root_path: impl AsRef<Path>,
-        pattern: &str,
-        query: &str,
-        is_regex: bool,
-        exclude_patterns: Option<Vec<String>>,
-        min_bytes: Option<u64>,
-        max_bytes: Option<u64>,
-        max_entries: Option<usize>,
-    ) -> ServiceResult<Vec<FileSearchResult>> {
-        let service = self.clone();
-        let root_path = root_path.as_ref().to_path_buf();
-        let pattern = pattern.to_owned();
-        let query = query.to_owned();
-        let runtime = tokio::runtime::Handle::current();
-
-        // Dropping the future detaches started blocking work; it does not stop it.
-        tokio::task::spawn_blocking(move || {
-            runtime.block_on(async move {
-                let resolved = service.resolve(&root_path).await?;
-                if !resolved.rel.as_os_str().is_empty()
-                    && let Ok(metadata) = resolved.entry_metadata(&resolved.rel)
-                    && metadata.is_file()
+        let matcher = build_matcher(query, is_regex)?;
+        let resolved = self.resolve(root_path.as_ref()).await?;
+        if !resolved.rel.as_os_str().is_empty() {
+            let metadata = resolved.dir.metadata(&resolved.rel)?;
+            if !metadata.is_dir() {
+                let name = resolved
+                    .display
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy();
+                if !metadata.is_file()
+                    || excluded_path(&name, exclude_patterns.as_deref().unwrap_or_default())
+                    || !name_matches(&search_glob(pattern), &name)
+                    || !filesize_in_range(metadata.len(), min_bytes, max_bytes)
                 {
-                    let name = resolved
-                        .display
-                        .file_name()
-                        .ok_or_else(|| {
-                            ServiceError::FromString(
-                                "Cannot search a file without a filename".into(),
-                            )
-                        })?
-                        .to_string_lossy();
-                    let glob = search_glob(&pattern);
-                    if excluded_path(&name, exclude_patterns.as_deref().unwrap_or_default())
-                        || !name_matches(&glob, &name)
-                        || !filesize_in_range(metadata.len(), min_bytes, max_bytes)
-                    {
-                        return Ok(Vec::new());
-                    }
-                    let Ok(matchers) = build_matchers(&query, Some(is_regex)) else {
-                        return Ok(Vec::new());
-                    };
-                    return Ok(service
-                        .content_search_confined(
-                            &matchers,
-                            &resolved.dir,
-                            &resolved.rel,
-                            &resolved.display,
-                        )
-                        .ok()
-                        .flatten()
-                        .into_iter()
-                        .collect());
+                    return Ok(Vec::new());
                 }
+                return Ok(self
+                    .content_search_confined(
+                        &matcher,
+                        &resolved.dir,
+                        &resolved.rel,
+                        &resolved.display,
+                    )?
+                    .into_iter()
+                    .collect());
+            }
+        }
 
-                let entries = service
-                    .search_files_iter_with_limit(
-                        &root_path,
-                        pattern,
-                        exclude_patterns.unwrap_or_default(),
-                        min_bytes,
-                        max_bytes,
-                        max_entries,
-                    )
-                    .await?;
-                let mut files = entries.into_iter().filter(|e| e.is_file()).peekable();
-                if files.peek().is_none() {
-                    return Ok(Vec::new());
-                }
-                let Ok(matchers) = build_matchers(&query, Some(is_regex)) else {
-                    return Ok(Vec::new());
-                };
-                let mut results = Vec::new();
-                for entry in files {
-                    if let Ok(Some(result)) = service.content_search_confined(
-                        &matchers,
-                        &entry.dir,
-                        &entry.rel,
-                        &entry.display,
-                    ) {
-                        results.push(result);
-                    }
-                }
-                Ok(results)
-            })
-        })
-        .await
-        .map_err(|error| ServiceError::FromString(format!("Content search task failed: {error}")))?
+        let entries = self
+            .search_files_iter(
+                root_path.as_ref(),
+                pattern.to_string(),
+                exclude_patterns.unwrap_or_default(),
+                min_bytes,
+                max_bytes,
+            )
+            .await?;
+
+        let mut results: Vec<FileSearchResult> = Vec::new();
+        for entry in entries.into_iter().filter(|e| e.is_file()) {
+            // Search through the traversal's handle instead of re-resolving the path.
+            if let Ok(Some(result)) =
+                self.content_search_confined(&matcher, &entry.dir, &entry.rel, &entry.display)
+            {
+                results.push(result);
+            }
+        }
+        Ok(results)
     }
 }

@@ -14,7 +14,7 @@ use crate::fs_service::FileSystemService;
   "Optional 'min_bytes' and 'max_bytes' arguments can be used to filter files by size, ",
   "ensuring that only files within the specified byte range are included in the search. ",
   "This tool is great for finding files when you don't know their exact location or find files by their size.",
-  " Traversal is limited to 100,000 entries by default; exceeding it returns an error. Set max_entries or narrow the search path. Exclusions do not reduce enumeration. Only searches within allowed directories."),
+  "Only searches within allowed directories."),
     destructive_hint = false,
     idempotent_hint = false,
     open_world_hint = false,
@@ -40,8 +40,6 @@ pub struct SearchFiles {
     pub min_bytes: Option<u64>,
     /// Maximum file size (in bytes) to include in the search (optional).
     pub max_bytes: Option<u64>,
-    /// Maximum enumerated entries (default 100,000); exceeding it returns an error.
-    pub max_entries: Option<u64>,
 }
 impl SearchFiles {
     pub async fn run_tool(
@@ -49,15 +47,12 @@ impl SearchFiles {
         context: &FileSystemService,
     ) -> std::result::Result<CallToolResult, CallToolError> {
         let list = context
-            .search_files_with_limit(
+            .search_files(
                 Path::new(&params.path),
                 params.pattern,
                 params.exclude_patterns.unwrap_or_default(),
                 params.min_bytes,
                 params.max_bytes,
-                params
-                    .max_entries
-                    .map(|limit| usize::try_from(limit).unwrap_or(usize::MAX)),
             )
             .await
             .map_err(CallToolError::new)?;
