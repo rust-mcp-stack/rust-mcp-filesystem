@@ -197,6 +197,7 @@ impl FileSystemService {
                 display: resolved.display.join(&name),
                 file_name: name_string,
                 is_dir,
+                is_file: meta.as_ref().is_some_and(|m| m.is_file()),
                 len,
             });
         }

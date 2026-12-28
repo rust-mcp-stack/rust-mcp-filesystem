@@ -49,6 +49,9 @@ impl FileSystemService {
         is_regex: Option<bool>,
     ) -> ServiceResult<Option<FileSearchResult>> {
         let resolved = self.resolve(file_path.as_ref()).await?;
+        if !resolved.entry_metadata(&resolved.rel)?.is_file() {
+            return Ok(None);
+        }
 
         self.content_search_confined(
             query,
