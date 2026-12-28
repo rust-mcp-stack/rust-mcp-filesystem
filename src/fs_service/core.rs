@@ -64,6 +64,7 @@ pub struct FsEntry {
     pub display: PathBuf,
     pub file_name: String,
     pub is_dir: bool,
+    pub is_file: bool,
     pub len: u64,
 }
 
@@ -83,7 +84,7 @@ impl FsEntry {
     }
 
     pub fn is_file(&self) -> bool {
-        !self.is_dir
+        self.is_file
     }
 
     #[allow(clippy::len_without_is_empty)]
@@ -148,14 +149,11 @@ impl Resolved {
 
     /// Metadata for a path relative to the root. For UNC roots this uses
     /// `symlink_metadata` (no following) so a symlink can never escape the share.
-    pub fn entry_metadata(&self, rel: &Path) -> io::Result<std::fs::Metadata> {
+    pub fn entry_metadata(&self, rel: &Path) -> io::Result<cap_std::fs::Metadata> {
         if let Some(root) = &self.unc_root {
-            std::fs::symlink_metadata(root.join(rel))
+            std::fs::symlink_metadata(root.join(rel)).map(cap_std::fs::Metadata::from_just_metadata)
         } else {
-            match self.dir.open(rel) {
-                Ok(file) => file.into_std().metadata(),
-                Err(_) => self.dir.open_dir(rel)?.into_std_file().metadata(),
-            }
+            self.dir.metadata(rel)
         }
     }
 
@@ -317,6 +315,7 @@ fn walk_dir_inner(
             display: display_base.join(&name),
             file_name: name_string,
             is_dir,
+            is_file: meta.as_ref().is_some_and(|m| m.is_file()),
             len,
         });
 

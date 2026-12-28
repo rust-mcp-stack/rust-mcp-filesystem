@@ -1640,6 +1640,48 @@ async fn search_files_content() {
     assert_eq!(results[1].matches.len(), 2);
 }
 
+#[cfg(unix)]
+#[test]
+fn search_files_content_skips_fifo_without_writer() {
+    let (temp_dir, service, _) = setup_service(vec!["dir_search".to_string()]);
+    let root = temp_dir.join("dir_search");
+    let fifo = root.join("blocked.fifo");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    create_temp_file(&root, "target.md", "literal");
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let hits = service
+                    .search_files_content(&root, "*", "literal", false, None, None, None)
+                    .await
+                    .unwrap();
+                assert_eq!(hits.len(), 1);
+                assert_eq!(hits[0].file_path, root.join("target.md"));
+                assert!(
+                    service
+                        .content_search("literal", &fifo, None)
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
+            });
+        tx.send(()).unwrap();
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(5))
+        .expect("FIFO search did not complete");
+}
+
 #[tokio::test]
 async fn test_head_file_normal() {
     let (temp_dir, service, _allowed_dirs) = setup_service(vec!["dir1".to_string()]);
