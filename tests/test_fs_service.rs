@@ -1641,6 +1641,191 @@ async fn search_files_content() {
 }
 
 #[tokio::test]
+async fn search_files_content_anchored_regex_and_literal() {
+    let (temp_dir, service, _) = setup_service(vec!["dir_search".to_string()]);
+    let root = temp_dir.join("dir_search");
+    let mut markdown = "ordinary text\n".repeat(215);
+    markdown.push_str("## Heading\n");
+    markdown.push_str(&"ordinary text\n".repeat(214));
+    create_temp_file(&root, "TARGET-DOC.md", &markdown);
+    create_temp_file(&root, "TARGET-DOC.md.backup", "## HEADING\n");
+    let crlf_path = create_temp_file(&root, "TARGET-DOC.md.crlf", "## Heading\r\n");
+    create_temp_file(&root, "unrelated.md", "## Heading\n");
+    let regex = service
+        .search_files_content(
+            &root,
+            "TARGET-DOC.md",
+            "^## Heading$",
+            true,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let literal = service
+        .search_files_content(
+            &root,
+            "TARGET-DOC.md",
+            "## Heading",
+            false,
+            None,
+            None,
+            None,
+        )
+        .await;
+    let extra_cr = create_temp_file(&root, "extra.md", "Heading\r\r\n");
+    assert!(
+        service
+            .content_search("^Heading$", &extra_cr, Some(true))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        service
+            .content_search("Heading\\r$", &extra_cr, Some(true))
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(regex.iter().any(|result| result.file_path == crlf_path));
+    let embedded_cr = create_temp_file(&root, "embedded.md", "prefix\rHeading\n");
+    assert!(
+        service
+            .search_files_content(&embedded_cr, "*.md", "^Heading$", true, None, None, None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        service
+            .search_files_content(
+                &embedded_cr,
+                "*.md",
+                "prefix\rHeading",
+                false,
+                None,
+                None,
+                None
+            )
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    for result in [regex, literal.unwrap()] {
+        assert_eq!(result.len(), 3);
+        assert!(result.iter().all(|r| {
+            r.file_path
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("TARGET-DOC.md")
+        }));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn search_files_content_regex_long_line_and_alternations() {
+    let (temp_dir, service, _) = setup_service(vec!["dir_search".to_string()]);
+    let root = temp_dir.join("dir_search");
+    let text = format!("{}\n## Heading\n", "x".repeat(1_000_000));
+    create_temp_file(&root, "target.md", &text);
+    let alternatives = (0..256)
+        .map(|i| format!("other{i}"))
+        .collect::<Vec<_>>()
+        .join("|");
+    let query = format!("^## (?:{alternatives}|Heading)$");
+    let results = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        service.search_files_content(&root, "target.md", &query, true, None, None, None),
+    )
+    .await
+    .expect("search timed out")
+    .unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].matches[0].line_number, 2);
+}
+
+#[tokio::test]
+async fn search_files_content_single_file_filters() {
+    let (temp_dir, service, _) = setup_service(vec!["dir_search".to_string()]);
+    let path = create_temp_file(
+        &temp_dir.join("dir_search"),
+        "TARGET-DOC.md",
+        "## Heading\n",
+    );
+    let found = service
+        .search_files_content(&path, "target-doc", "^## heading$", true, None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].file_path, path);
+    assert_eq!(found[0].matches[0].line_number, 1);
+    let bounded = service
+        .search_files_content(
+            &path,
+            "*.md",
+            "Heading",
+            false,
+            Some(vec!["other*".to_string()]),
+            Some(1),
+            Some(100),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bounded.len(), 1);
+    let no_newline = create_temp_file(&temp_dir.join("dir_search"), "no-newline.md", "## Heading");
+    assert_eq!(
+        service
+            .search_files_content(&no_newline, "*.md", "^## Heading$", true, None, None, None)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    for (pattern, excluded, min, max) in [
+        ("*.txt", None, None, None),
+        ("*.md", Some(vec!["TARGET-DOC".to_string()]), None, None),
+        ("*.md", Some(vec!["/*.md".to_string()]), None, None),
+        ("*.md", None, Some(100), None),
+        ("*.md", None, None, Some(1)),
+    ] {
+        assert!(
+            service
+                .search_files_content(&path, pattern, "Heading", false, excluded, min, max)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[tokio::test]
+async fn search_files_content_directory_filters() {
+    let (temp_dir, service, _) = setup_service(vec!["dir_search".to_string()]);
+    let root = temp_dir.join("dir_search");
+    create_temp_file(&root, "keep.md", "Heading");
+    create_temp_file(&root, "skip.md", "Heading");
+    create_temp_file(&root, "small.md", "H");
+    let results = service
+        .search_files_content(
+            &root,
+            "*.md",
+            "Heading",
+            false,
+            Some(vec!["skip*".to_string()]),
+            Some(5),
+            Some(10),
+        )
+        .await
+        .unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].file_path.file_name().unwrap(), "keep.md");
+}
+
+#[tokio::test]
 async fn test_head_file_normal() {
     let (temp_dir, service, _allowed_dirs) = setup_service(vec!["dir1".to_string()]);
     let file_path = create_test_file_with_line_ending(

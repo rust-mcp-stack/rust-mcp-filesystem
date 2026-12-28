@@ -6,6 +6,29 @@ use glob_match::glob_match;
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, io::Read, path::Path};
 
+pub(super) fn search_glob(pattern: &str) -> String {
+    if pattern.contains('*') {
+        pattern.to_lowercase()
+    } else {
+        format!("**/*{}*", pattern.to_lowercase())
+    }
+}
+
+pub(super) fn name_matches(glob: &str, name: &str) -> bool {
+    glob_match(glob, &name.to_lowercase())
+}
+
+pub(super) fn excluded_path(path: &str, exclude_patterns: &[String]) -> bool {
+    exclude_patterns.iter().any(|pattern| {
+        let glob = if pattern.contains('*') {
+            pattern.strip_prefix('/').unwrap_or(pattern).to_owned()
+        } else {
+            format!("*{pattern}*")
+        };
+        glob_match(&glob, path)
+    })
+}
+
 impl FileSystemService {
     /// Searches for files in the directory tree starting at `root_path` that match the given `pattern`,
     /// excluding paths that match any of the `exclude_patterns`.
@@ -36,12 +59,7 @@ impl FileSystemService {
     ) -> ServiceResult<Vec<FsEntry>> {
         let resolved = self.resolve(root_path).await?;
 
-        let updated_pattern = if pattern.contains('*') {
-            pattern.to_lowercase()
-        } else {
-            format!("**/*{}*", &pattern.to_lowercase())
-        };
-        let glob_pattern = updated_pattern;
+        let glob_pattern = search_glob(&pattern);
 
         // Confined recursive traversal.
         let mut all_entries = Vec::new();
@@ -52,16 +70,7 @@ impl FileSystemService {
             // Compute the path relative to the search root for exclusion matching.
             let relative_path = entry.rel.strip_prefix(&resolved.rel).unwrap_or(&entry.rel);
 
-            let should_exclude = exclude_patterns.iter().any(|pattern| {
-                let glob_pattern = if pattern.contains('*') {
-                    pattern.strip_prefix('/').unwrap_or(pattern).to_owned()
-                } else {
-                    format!("*{pattern}*")
-                };
-                glob_match(&glob_pattern, relative_path.to_str().unwrap_or(""))
-            });
-
-            if should_exclude {
+            if excluded_path(relative_path.to_str().unwrap_or(""), &exclude_patterns) {
                 continue;
             }
 
@@ -73,7 +82,7 @@ impl FileSystemService {
                 continue;
             }
 
-            if !glob_match(&glob_pattern, &entry.file_name.to_lowercase()) {
+            if !name_matches(&glob_pattern, &entry.file_name) {
                 continue;
             }
 

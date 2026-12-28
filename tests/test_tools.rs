@@ -166,4 +166,27 @@ async fn ensure_tools_duplication() {
 }
 
 #[tokio::test]
+async fn search_files_content_reports_invalid_regex() {
+    let (temp_dir, service, _) = setup_service(vec!["dir1".to_string()]);
+    let root = temp_dir.join("dir1");
+    let file = common::create_temp_file(&root, "a.txt", "needle");
+    for path in [root, file] {
+        let params = SearchFilesContent {
+            path: path.to_string_lossy().into_owned(),
+            pattern: "*.txt".into(),
+            query: "[".into(),
+            is_regex: Some(true),
+            exclude_patterns: None,
+            min_bytes: None,
+            max_bytes: None,
+        };
+        let result = SearchFilesContent::run_tool(params, &service)
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(true));
+        assert!(format!("{:?}", result.content).contains("unclosed character class"));
+    }
+}
+
+#[tokio::test]
 async fn adhoc() {}
