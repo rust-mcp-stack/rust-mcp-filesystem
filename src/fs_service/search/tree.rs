@@ -72,7 +72,7 @@ impl FileSystemService {
             return Ok((children, true));
         }
 
-        let names = resolved.read_dir_names(rel)?;
+        let names = resolved.read_dir_names_descendants(rel, rel == resolved.rel)?;
         for name in names {
             let entry_name = name.to_string_lossy().into_owned();
 
