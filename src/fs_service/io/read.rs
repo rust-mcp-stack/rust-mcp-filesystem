@@ -5,6 +5,7 @@ use crate::{
         utils::{encode_base64, format_permissions, format_system_time, mime_from_bytes},
     },
 };
+use cap_std::fs::OpenOptionsExt;
 use futures::{StreamExt, stream};
 use std::fs::{self};
 use std::io::SeekFrom;
@@ -17,10 +18,10 @@ use tokio::{
 
 const MAX_CONCURRENT_FILE_READ: usize = 5;
 
-/// Opens a resolved path for reading as a `tokio` file, confining access to
-/// the directory handle that `resolved` was opened from.
-fn open_tokio(resolved: &crate::fs_service::Resolved) -> ServiceResult<File> {
-    let std_file = resolved.dir.open(&resolved.rel)?.into_std();
+/// Opens a resolved regular file as a `tokio` file. The descriptor-based type
+/// check prevents special files and races from causing blocking reads.
+fn open_regular_tokio(resolved: &crate::fs_service::Resolved) -> ServiceResult<File> {
+    let std_file = resolved.open_regular_std()?;
     Ok(File::from_std(std_file))
 }
 
@@ -30,7 +31,12 @@ fn std_metadata(resolved: &crate::fs_service::Resolved) -> ServiceResult<fs::Met
         return Ok(resolved.dir.try_clone()?.into_std_file().metadata()?);
     }
 
-    match resolved.dir.open(&resolved.rel) {
+    let mut options = cap_std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NONBLOCK);
+
+    match resolved.dir.open_with(&resolved.rel, &options) {
         Ok(file) => Ok(file.into_std().metadata()?),
         Err(_) => Ok(resolved
             .dir
@@ -47,7 +53,7 @@ impl FileSystemService {
         with_line_numbers: bool,
     ) -> ServiceResult<String> {
         let resolved = self.resolve(file_path).await?;
-        let content = resolved.dir.read_to_string(&resolved.rel)?;
+        let content = resolved.read_regular_to_string()?;
 
         if with_line_numbers {
             Ok(content
@@ -70,7 +76,7 @@ impl FileSystemService {
         let resolved = self.resolve(file_path).await?;
 
         // Open file asynchronously and create a BufReader
-        let file = open_tokio(&resolved)?;
+        let file = open_regular_tokio(&resolved)?;
         let mut reader = BufReader::new(file);
         let mut result = String::with_capacity(n * 100); // Estimate capacity (avg 100 bytes/line)
         let mut count = 0;
@@ -99,7 +105,7 @@ impl FileSystemService {
         let resolved = self.resolve(file_path).await?;
 
         // Open file asynchronously
-        let file = open_tokio(&resolved)?;
+        let file = open_regular_tokio(&resolved)?;
         let file_size = file.metadata().await?.len();
 
         // If file is empty or n is 0, return empty string
@@ -133,7 +139,7 @@ impl FileSystemService {
 
         // Check if file ends with a non-newline character (partial last line)
         if file_size > 0 {
-            let mut temp_reader = BufReader::new(open_tokio(&resolved)?);
+            let mut temp_reader = BufReader::new(open_regular_tokio(&resolved)?);
             temp_reader.seek(SeekFrom::End(-1)).await?;
             let mut last_byte = [0u8; 1];
             temp_reader.read_exact(&mut last_byte).await?;
@@ -187,7 +193,7 @@ impl FileSystemService {
         let resolved = self.resolve(path).await?;
 
         // Open file and get metadata before moving into BufReader
-        let file = open_tokio(&resolved)?;
+        let file = open_regular_tokio(&resolved)?;
         let file_size = file.metadata().await?.len();
         let mut reader = BufReader::new(file);
 
@@ -257,7 +263,9 @@ impl FileSystemService {
         max_bytes: Option<usize>,
     ) -> ServiceResult<(infer::Type, String)> {
         let resolved = self.resolve(file_path).await?;
-        let bytes = resolved.dir.read(&resolved.rel)?;
+        let mut file = open_regular_tokio(&resolved)?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).await?;
 
         if let Some(max) = max_bytes
             && bytes.len() > max

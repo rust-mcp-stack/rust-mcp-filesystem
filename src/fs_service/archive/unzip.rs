@@ -1,6 +1,6 @@
 use crate::{
     error::{ServiceError, ServiceResult},
-    fs_service::FileSystemService,
+    fs_service::{FileSystemService, core::open_regular_write_std},
 };
 use positioned_io::RandomAccessFile;
 use rc_zip_tokio::ReadZipWithSize;
@@ -109,7 +109,7 @@ impl FileSystemService {
 
         // Open the archive without reading it into memory, and bound how much
         // of the file we are willing to parse.
-        let zip_handle = resolved_zip.dir.open(&resolved_zip.rel)?;
+        let zip_handle = resolved_zip.open_regular_std()?;
         let zip_size = zip_handle.metadata()?.len();
         if limits.max_archive_bytes != 0 && zip_size > limits.max_archive_bytes {
             return Err(limit_exceeded(format!(
@@ -118,7 +118,7 @@ impl FileSystemService {
             )));
         }
 
-        let archive_file = Arc::new(RandomAccessFile::try_new(zip_handle.into_std())?);
+        let archive_file = Arc::new(RandomAccessFile::try_new(zip_handle)?);
         let archive = archive_file.read_zip_with_size(zip_size).await?;
 
         let file_count = archive.entries().count();
@@ -156,7 +156,8 @@ impl FileSystemService {
                 }
 
                 let mut reader = entry.reader();
-                let mut output_file = resolved_target.dir.create(&entry_rel)?;
+                let mut output_file =
+                    open_regular_write_std(&resolved_target.dir, &entry_rel, &entry_rel)?;
                 let mut entry_extracted: u64 = 0;
 
                 loop {

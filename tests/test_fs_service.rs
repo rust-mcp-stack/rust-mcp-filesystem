@@ -26,7 +26,11 @@ use crate::common::create_test_file;
 use crate::common::create_test_file_with_line_ending;
 use crate::common::sort_duplicate_groups;
 #[cfg(unix)]
+use std::os::unix::fs::FileTypeExt;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
+use std::os::unix::net::UnixListener;
 
 #[tokio::test]
 async fn test_try_new_success() {
@@ -683,6 +687,9 @@ async fn test_list_directory() {
 async fn test_write_file() {
     let (temp_dir, service, _allowed_dirs) = setup_service(vec!["dir1".to_string()]);
     let file_path = temp_dir.join("dir1").join("test.txt");
+    tokio_fs::write(&file_path, "much longer original content")
+        .await
+        .unwrap();
     let content = "new content".to_string();
     let result = service.write_file(&file_path, &content).await;
     assert!(result.is_ok());
@@ -2766,6 +2773,96 @@ async fn test_zip_multiple_files_roundtrip() {
     assert!(extract_dir.join("file1.txt").exists());
     assert!(extract_dir.join("file2.txt").exists());
     assert!(extract_dir.join("file3.txt").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn direct_file_operations_reject_fifo_and_socket_without_blocking() {
+    let (temp_dir, service, _) = setup_service(vec!["dir_special".to_string()]);
+    let root = temp_dir.join("dir_special");
+    let fifo = root.join("blocked.fifo");
+    let socket = root.join("blocked.sock");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    let service = std::sync::Arc::new(service);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut special_files = vec![fifo.clone()];
+    UnixListener::bind(&socket)
+        .expect("Unix socket regression requires Unix socket creation support");
+    special_files.push(socket.clone());
+
+    std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let edits = vec![EditOperation {
+                    old_text: "unused".to_string(),
+                    new_text: "unused".to_string(),
+                }];
+
+                for path in &special_files {
+                    assert!(service.read_text_file(path, false).await.is_err());
+                    assert!(service.head_file(path, 1).await.is_err());
+                    assert!(service.tail_file(path, 1).await.is_err());
+                    assert!(service.read_file_lines(path, 0, None).await.is_err());
+                    assert!(service.read_media_file(path, None).await.is_err());
+                    assert!(
+                        service
+                            .write_file(path, &"blocked".to_string())
+                            .await
+                            .is_err()
+                    );
+                    assert!(
+                        service
+                            .apply_file_edits(path, edits.clone(), Some(false), None, None)
+                            .await
+                            .is_err()
+                    );
+                    assert!(service.content_search("SUCCESS", path, None).await.is_err());
+                    assert!(
+                        service
+                            .zip_files(
+                                vec![path.to_string_lossy().to_string()],
+                                root.join("out.zip").to_string_lossy().to_string()
+                            )
+                            .await
+                            .is_err()
+                    );
+                    assert!(
+                        service
+                            .unzip_file(
+                                path.to_string_lossy().as_ref(),
+                                root.join("unzip-out").to_string_lossy().as_ref()
+                            )
+                            .await
+                            .is_err()
+                    );
+                    let duplicate_groups = service
+                        .find_duplicate_files(&root, Some("*".to_string()), None, None, None)
+                        .await
+                        .unwrap();
+                    assert!(duplicate_groups.is_empty());
+
+                    if path.file_name().and_then(|name| name.to_str()) == Some("blocked.fifo") {
+                        let stats = service.get_file_stats(path).await.unwrap();
+                        assert!(stats.metadata.file_type().is_fifo());
+                    } else {
+                        assert!(service.get_file_stats(path).await.is_err());
+                    }
+                }
+            });
+        tx.send(()).unwrap();
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(5))
+        .expect("special-file operation did not complete");
 }
 
 #[tokio::test]

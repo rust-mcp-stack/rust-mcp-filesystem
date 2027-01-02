@@ -1,6 +1,10 @@
 use crate::{
     error::ServiceResult,
-    fs_service::{FileSystemService, walk_dir},
+    fs_service::{
+        FileSystemService,
+        core::{open_regular_std, open_regular_write_std},
+        walk_dir,
+    },
 };
 use cap_std::fs::Dir;
 use glob_match::glob_match;
@@ -55,7 +59,7 @@ impl FileSystemService {
         let mut all_entries = Vec::new();
         walk_dir(&resolved_input, &mut all_entries)?;
 
-        let mut entries: Vec<PathBuf> = Vec::new();
+        let mut entries: Vec<(PathBuf, PathBuf)> = Vec::new();
         for entry in all_entries {
             if entry.is_dir {
                 continue;
@@ -65,7 +69,7 @@ impl FileSystemService {
                 .strip_prefix(&resolved_input.rel)
                 .unwrap_or(&entry.rel);
             if glob_match(&glob_pattern, rel_from_input.to_str().unwrap_or("")) {
-                entries.push(entry.rel);
+                entries.push((entry.rel, entry.display));
             }
         }
 
@@ -75,12 +79,15 @@ impl FileSystemService {
         let target_rel = resolved_target.rel.clone();
 
         let zip_file_size = tokio::task::spawn_blocking(move || {
-            let file = target_dir.create(&target_rel)?;
+            let file =
+                open_regular_write_std(&target_dir, &target_rel, &target_rel).map_err(|error| {
+                    std::io::Error::new(std::io::ErrorKind::InvalidInput, error.to_string())
+                })?;
             let mut zip_writer = ZipWriter::new(file);
             let options: zip::write::FileOptions<()> =
                 zip::write::FileOptions::default().compression_method(CompressionMethod::Deflated);
 
-            for entry_rel in &entries {
+            for (entry_rel, entry_display) in &entries {
                 let rel_from_input = entry_rel
                     .strip_prefix(&input_rel)
                     .map_err(std::io::Error::other)?;
@@ -91,7 +98,10 @@ impl FileSystemService {
                     )
                 })?;
 
-                let mut input_file = dir.open(entry_rel)?;
+                let mut input_file =
+                    open_regular_std(&dir, entry_rel, entry_display).map_err(|error| {
+                        std::io::Error::new(std::io::ErrorKind::InvalidInput, error.to_string())
+                    })?;
 
                 zip_writer.start_file(entry_str, options)?;
                 io::copy(&mut input_file, &mut zip_writer)?;
@@ -139,7 +149,7 @@ impl FileSystemService {
             .into());
         }
 
-        let mut sources: Vec<(Arc<Dir>, PathBuf, String)> = Vec::with_capacity(file_count);
+        let mut sources: Vec<(Arc<Dir>, PathBuf, PathBuf, String)> = Vec::with_capacity(file_count);
         for path in &input_files {
             let resolved = self.resolve(Path::new(path)).await?;
             let filename = resolved
@@ -156,20 +166,30 @@ impl FileSystemService {
                     )
                 })?
                 .to_string();
-            sources.push((Arc::clone(&resolved.dir), resolved.rel, filename));
+            sources.push((
+                Arc::clone(&resolved.dir),
+                resolved.rel,
+                resolved.display,
+                filename,
+            ));
         }
 
         let target_dir = Arc::clone(&resolved_target.dir);
         let target_rel = resolved_target.rel.clone();
 
         let zip_file_size = tokio::task::spawn_blocking(move || {
-            let file = target_dir.create(&target_rel)?;
+            let file =
+                open_regular_write_std(&target_dir, &target_rel, &target_rel).map_err(|error| {
+                    std::io::Error::new(std::io::ErrorKind::InvalidInput, error.to_string())
+                })?;
             let mut zip_writer = ZipWriter::new(file);
             let options: zip::write::FileOptions<()> =
                 zip::write::FileOptions::default().compression_method(CompressionMethod::Deflated);
 
-            for (dir, rel, filename) in &sources {
-                let mut input_file = dir.open(rel)?;
+            for (dir, rel, display, filename) in &sources {
+                let mut input_file = open_regular_std(dir, rel, display).map_err(|error| {
+                    std::io::Error::new(std::io::ErrorKind::InvalidInput, error.to_string())
+                })?;
 
                 zip_writer.start_file(filename, options)?;
                 io::copy(&mut input_file, &mut zip_writer)?;

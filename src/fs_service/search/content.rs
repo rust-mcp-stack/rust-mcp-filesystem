@@ -88,7 +88,7 @@ impl FileSystemService {
 
         // Open through the confined directory handle and search the reader,
         // so the search cannot escape the allowed directory via a symlink.
-        let file = dir.open(rel)?.into_std();
+        let file = crate::fs_service::core::open_regular_std(dir, rel, display)?;
 
         searcher.search_reader(
             &matcher,

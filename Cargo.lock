@@ -1229,6 +1229,7 @@ dependencies = [
  "glob-match",
  "grep",
  "infer",
+ "libc",
  "positioned-io",
  "rayon",
  "rc-zip",
