@@ -6,6 +6,8 @@ use crate::{
         strip_prefix_platform, strip_verbatim_prefix, trim_trailing_separator,
     },
 };
+#[cfg(unix)]
+use cap_std::fs::OpenOptionsExt;
 use cap_std::{ambient_authority, fs::Dir};
 use std::{
     collections::HashSet,
@@ -93,7 +95,9 @@ impl FsEntry {
 
     /// Opens this entry for reading through its confined directory handle.
     pub fn open(&self) -> io::Result<cap_std::fs::File> {
-        self.dir.open(&self.rel)
+        open_regular_std(&self.dir, &self.rel, &self.display)
+            .map(cap_std::fs::File::from_std)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))
     }
 }
 
@@ -101,6 +105,32 @@ impl Resolved {
     /// Returns `true` when this path was resolved against a Windows UNC root.
     pub fn is_unc(&self) -> bool {
         self.unc_root.is_some()
+    }
+
+    /// Opens a path for reading only after confirming that the opened
+    /// descriptor is a regular file.
+    ///
+    /// On Unix, opens are nonblocking so that FIFOs cannot block the server
+    /// before the descriptor's type is checked. Checking after `open` avoids
+    /// the metadata/open TOCTOU window.
+    pub(crate) fn open_regular_std(&self) -> ServiceResult<std::fs::File> {
+        open_regular_std(&self.dir, &self.rel, &self.display)
+    }
+
+    /// Reads the contents of a regular file through a nonblocking open.
+    pub(crate) fn read_regular_to_string(&self) -> ServiceResult<String> {
+        let mut file = self.open_regular_std()?;
+        let mut content = String::new();
+        std::io::Read::read_to_string(&mut file, &mut content)?;
+        Ok(content)
+    }
+
+    /// Replaces a regular file through a nonblocking open. This prevents an
+    /// existing FIFO from blocking `Dir::write` before its type is known.
+    pub(crate) fn write_regular_file(&self, contents: &[u8]) -> ServiceResult<()> {
+        let mut file = open_regular_write_std(&self.dir, &self.rel, &self.display)?;
+        std::io::Write::write_all(&mut file, contents)?;
+        Ok(())
     }
 
     /// The ambient absolute path used by the `std::fs` fallback operations.
@@ -152,7 +182,12 @@ impl Resolved {
         if let Some(root) = &self.unc_root {
             std::fs::symlink_metadata(root.join(rel))
         } else {
-            match self.dir.open(rel) {
+            let mut options = cap_std::fs::OpenOptions::new();
+            options.read(true);
+            #[cfg(unix)]
+            options.custom_flags(libc::O_NONBLOCK);
+
+            match self.dir.open_with(rel, &options) {
                 Ok(file) => file.into_std().metadata(),
                 Err(_) => self.dir.open_dir(rel)?.into_std_file().metadata(),
             }
@@ -270,6 +305,48 @@ impl Resolved {
             }
         }
         Ok(())
+    }
+}
+
+pub(crate) fn open_regular_std(
+    dir: &Dir,
+    rel: &Path,
+    display: &Path,
+) -> ServiceResult<std::fs::File> {
+    let mut options = cap_std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NONBLOCK);
+
+    let file = dir.open_with(rel, &options)?.into_std();
+    ensure_regular_file(&file, display)?;
+    Ok(file)
+}
+
+pub(crate) fn open_regular_write_std(
+    dir: &Dir,
+    rel: &Path,
+    display: &Path,
+) -> ServiceResult<std::fs::File> {
+    let mut options = cap_std::fs::OpenOptions::new();
+    options.write(true).create(true).create_new(false);
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NONBLOCK);
+
+    let file = dir.open_with(rel, &options)?.into_std();
+    ensure_regular_file(&file, display)?;
+    file.set_len(0)?;
+    Ok(file)
+}
+
+fn ensure_regular_file(file: &std::fs::File, display: &Path) -> ServiceResult<()> {
+    if file.metadata()?.is_file() {
+        Ok(())
+    } else {
+        Err(ServiceError::FromString(format!(
+            "Not a regular file: {}",
+            display.display()
+        )))
     }
 }
 

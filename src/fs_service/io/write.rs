@@ -4,7 +4,7 @@ use std::path::Path;
 impl FileSystemService {
     pub async fn write_file(&self, file_path: &Path, content: &String) -> ServiceResult<()> {
         let resolved = self.resolve(file_path).await?;
-        resolved.dir.write(&resolved.rel, content.as_bytes())?;
+        resolved.write_regular_file(content.as_bytes())?;
         Ok(())
     }
 

@@ -49,7 +49,7 @@ impl FileSystemService {
         let resolved = self.resolve(file_path).await?;
 
         // Read file content and normalize line endings
-        let content_str = resolved.dir.read_to_string(&resolved.rel)?;
+        let content_str = resolved.read_regular_to_string()?;
         let original_line_ending = detect_line_ending(&content_str);
         let content_str = normalize_line_endings(&content_str);
 
@@ -295,13 +295,9 @@ impl FileSystemService {
             let modified_content = modified_content.replace("\n", original_line_ending);
             if let Some(save_to_path) = save_to {
                 let resolved_save_to = self.resolve(save_to_path).await?;
-                resolved_save_to
-                    .dir
-                    .write(&resolved_save_to.rel, modified_content.as_bytes())?;
+                resolved_save_to.write_regular_file(modified_content.as_bytes())?;
             } else {
-                resolved
-                    .dir
-                    .write(&resolved.rel, modified_content.as_bytes())?;
+                resolved.write_regular_file(modified_content.as_bytes())?;
             }
         }
 
