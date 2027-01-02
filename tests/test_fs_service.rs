@@ -15,6 +15,7 @@ use rust_mcp_filesystem::fs_service::utils::*;
 use rust_mcp_filesystem::tools::EditOperation;
 use std::fs::File as StdFile;
 use std::fs::{self, File};
+use std::io::ErrorKind;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -27,7 +28,7 @@ use crate::common::create_test_file_with_line_ending;
 use crate::common::sort_duplicate_groups;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
-
+#[cfg(unix)]
 #[tokio::test]
 async fn test_try_new_success() {
     let temp_dir = get_temp_dir();
@@ -727,6 +728,160 @@ async fn test_search_files_with_exclude() {
         .map(|e| e.file_name().to_string())
         .collect();
     assert_eq!(names, vec!["test1.txt"]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn test_search_files_skips_inaccessible_subtree() {
+    let (temp_dir, service, _allowed_dirs) = setup_service(vec!["dir1".to_string()]);
+    let dir_path = temp_dir.join("dir1");
+    let accessible_path = dir_path.join("accessible");
+    let inaccessible_path = dir_path.join("restricted");
+    create_temp_file(&accessible_path, "target.txt", "content");
+    fs::create_dir(&inaccessible_path).unwrap();
+    create_temp_file(&inaccessible_path, "secret.txt", "secret");
+    fs::set_permissions(&inaccessible_path, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let result = service
+        .search_files(&dir_path, "*.txt".to_string(), vec![], None, None)
+        .await
+        .unwrap();
+    let names: Vec<_> = result
+        .iter()
+        .map(|entry| entry.file_name().to_string())
+        .collect();
+
+    assert_eq!(names, vec!["target.txt"]);
+
+    fs::set_permissions(&inaccessible_path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn test_search_files_content_skips_unreadable_file() {
+    let (temp_dir, service, _allowed_dirs) = setup_service(vec!["dir1".to_string()]);
+    let dir_path = temp_dir.join("dir1");
+    let readable_path = create_temp_file(&dir_path, "readable.txt", "needle");
+    let unreadable_path = create_temp_file(&dir_path, "unreadable.txt", "secret needle");
+
+    fs::set_permissions(&unreadable_path, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let results = service
+        .search_files_content(&dir_path, "*.txt", "needle", false, None, None, None)
+        .await
+        .unwrap();
+
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].file_path, readable_path);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn test_directory_tree_skips_inaccessible_subtree() {
+    let (temp_dir, service, _allowed_dirs) = setup_service(vec!["dir1".to_string()]);
+    let dir_path = temp_dir.join("dir1");
+    let accessible_path = dir_path.join("accessible");
+    let inaccessible_path = dir_path.join("restricted");
+
+    create_temp_file(&accessible_path, "readable.txt", "content");
+    fs::create_dir(&inaccessible_path).unwrap();
+    create_temp_file(&inaccessible_path, "secret.txt", "secret");
+    fs::set_permissions(&inaccessible_path, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let mut count = 0;
+    let (tree, reached_max_depth) = service
+        .directory_tree(&dir_path, None, None, &mut count)
+        .await
+        .unwrap();
+
+    assert!(!reached_max_depth);
+    assert_eq!(count, 3);
+    assert!(tree.to_string().contains("readable.txt"));
+    assert!(!tree.to_string().contains("secret.txt"));
+
+    fs::set_permissions(&inaccessible_path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn test_search_files_inaccessible_root_fails() {
+    let (temp_dir, service, _allowed_dirs) = setup_service(vec!["dir1".to_string()]);
+    let dir_path = temp_dir.join("dir1");
+
+    fs::set_permissions(&dir_path, fs::Permissions::from_mode(0o000)).unwrap();
+    let result = service
+        .search_files(&dir_path, "*.txt".to_string(), vec![], None, None)
+        .await;
+    assert!(
+        matches!(result, Err(ServiceError::IoError(error)) if error.kind() == ErrorKind::PermissionDenied)
+    );
+    fs::set_permissions(&dir_path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn test_search_files_rejects_disallowed_root() {
+    let (temp_dir, service, _allowed_dirs) = setup_service(vec!["dir1".to_string()]);
+    let outside_path = temp_dir.join("dir2");
+    create_temp_file(&outside_path, "outside.txt", "outside");
+
+    let result = service
+        .search_files(&outside_path, "*.txt".to_string(), vec![], None, None)
+        .await;
+    assert!(matches!(result, Err(ServiceError::FromString(_))));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn test_search_files_content_inaccessible_root_fails() {
+    let (temp_dir, service, _allowed_dirs) = setup_service(vec!["dir1".to_string()]);
+    let dir_path = temp_dir.join("dir1");
+
+    fs::set_permissions(&dir_path, fs::Permissions::from_mode(0o000)).unwrap();
+    let result = service
+        .search_files_content(&dir_path, "*.txt", "needle", false, None, None, None)
+        .await;
+    assert!(
+        matches!(result, Err(ServiceError::IoError(error)) if error.kind() == ErrorKind::PermissionDenied)
+    );
+    fs::set_permissions(&dir_path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn test_search_files_content_rejects_disallowed_root() {
+    let (temp_dir, service, _allowed_dirs) = setup_service(vec!["dir1".to_string()]);
+    let outside_path = temp_dir.join("dir2");
+    create_temp_file(&outside_path, "outside.txt", "needle");
+
+    let result = service
+        .search_files_content(&outside_path, "*.txt", "needle", false, None, None, None)
+        .await;
+    assert!(matches!(result, Err(ServiceError::FromString(_))));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn test_search_files_respects_symlink_restriction() {
+    let (temp_dir, service, _allowed_dirs) = setup_service(vec!["dir1".to_string()]);
+    let dir_path = temp_dir.join("dir1");
+    let outside_path = temp_dir.join("dir2");
+    let symlink_path = dir_path.join("outside_link");
+
+    fs::create_dir(&outside_path).unwrap();
+    create_temp_file(&outside_path, "outside.txt", "outside");
+    std::os::unix::fs::symlink(&outside_path, &symlink_path).unwrap();
+
+    let result = service
+        .search_files(&dir_path, "*.txt".to_string(), vec![], None, None)
+        .await
+        .unwrap();
+
+    assert!(
+        result
+            .iter()
+            .all(|entry| entry.file_name() != "outside.txt")
+    );
 }
 
 #[test]

@@ -146,6 +146,22 @@ impl Resolved {
         }
     }
 
+    /// Lists entries for recursive traversal, treating a permission-denied
+    /// descendant as empty while preserving errors for the traversal root.
+    pub fn read_dir_names_descendants(
+        &self,
+        base: &Path,
+        is_root: bool,
+    ) -> io::Result<Vec<OsString>> {
+        match self.read_dir_names(base) {
+            Ok(names) => Ok(names),
+            Err(error) if !is_root && error.kind() == io::ErrorKind::PermissionDenied => {
+                Ok(Vec::new())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// Metadata for a path relative to the root. For UNC roots this uses
     /// `symlink_metadata` (no following) so a symlink can never escape the share.
     pub fn entry_metadata(&self, rel: &Path) -> io::Result<std::fs::Metadata> {
@@ -286,6 +302,7 @@ pub fn walk_dir(resolved: &Resolved, entries: &mut Vec<FsEntry>) -> io::Result<(
         &resolved.dir,
         &resolved.rel,
         &resolved.display,
+        true,
         entries,
     )
 }
@@ -295,9 +312,10 @@ fn walk_dir_inner(
     dir: &Arc<Dir>,
     base: &Path,
     display_base: &Path,
+    is_root: bool,
     entries: &mut Vec<FsEntry>,
 ) -> io::Result<()> {
-    let names = resolved.read_dir_names(base)?;
+    let names = resolved.read_dir_names_descendants(base, is_root)?;
     for name in names {
         let name_string = name.to_string_lossy().into_owned();
 
@@ -321,7 +339,14 @@ fn walk_dir_inner(
         });
 
         if is_dir {
-            walk_dir_inner(resolved, dir, &rel, &display_base.join(&name), entries)?;
+            walk_dir_inner(
+                resolved,
+                dir,
+                &rel,
+                &display_base.join(&name),
+                false,
+                entries,
+            )?;
         }
     }
     Ok(())
